@@ -9,28 +9,54 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+      time: "09:00"
+      timezone: "America/New_York"
 
-  # Enable version updates for go
-  # - package-ecosystem: gomod
-  #   directory: "/"
-  #   schedule:
-  #     interval: "monthly"
-
-  # Enable version updates for npm/yarn
+  # Enable version updates for bun
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
     open-pull-requests-limit: 10
+    groups:
+      # Dev tooling (linter, formatter, TS, Vite, Vitest, Husky).
+      dev-tooling:
+        patterns:
+          - "oxfmt"
+          - "oxlint"
+          - "@gv-tech/oxc-config"
+          - "typescript"
+          - "vite"
+          - "vitest"
+          - "@vitest/coverage-v8"
+          - "husky"
+          - "lint-staged"
+          - "tslib"
+          - "@types/*"
+        update-types:
+          - "minor"
+          - "patch"
 
-  # Enable version updates for Docker
-  # - package-ecosystem: "docker"
-  #   directory: "/"
-  #   schedule:
-  #     interval: "monthly"
+      # Testing stack (Vitest + jsdom + fast-check).
+      testing:
+        patterns:
+          - "vitest"
+          - "@vitest/coverage-v8"
+          - "jsdom"
+          - "fast-check"
+        update-types:
+          - "minor"
+          - "patch"
 
-  # Enable version updates for Dart
-  # - package-ecosystem: "pub"
-  #   directory: "/"
-  #   schedule:
-  #     interval: "monthly"
+      # Everything else that didn't match above (catches patch only).
+      miscellaneous:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+
+    assignees:
+      - "eng618"
