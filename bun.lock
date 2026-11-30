@@ -5,7 +5,7 @@
     "": {
       "name": "obsidian-encrypted-folders",
       "devDependencies": {
-        "@gv-tech/oxc-config": "^1.4.0",
+        "@gv-tech/oxc-config": "^1.6.0",
         "@types/node": "^26.6.6",
         "@vitest/coverage-v8": "^5.1.1",
         "fast-check": "^4.10.3",
@@ -39,7 +39,7 @@
 
     "@exodus/bytes": ["@exodus/bytes@1.16.0", "", { "peerDependencies": { "@noble/hashes": "^1.8.0 || ^2.0.0" }, "optionalPeers": ["@noble/hashes"] }, "sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA=="],
 
-    "@gv-tech/oxc-config": ["@gv-tech/oxc-config@1.4.0", "", { "peerDependencies": { "oxfmt": ">=0.68.0", "oxlint": ">=1.83.0", "typescript": ">=6.0.0" }, "optionalPeers": ["typescript"], "bin": { "gv-oxfmt": "bin/gv-oxfmt.js" } }, "sha512-WNp5vb6YL09S83plV/8N74cFfAtdvEsDhIS/+/eb76hdrrBLQjcZ9CNeKKPM6WEjreiiN5r5+6h6hkJLSIapnQ=="],
+    "@gv-tech/oxc-config": ["@gv-tech/oxc-config@1.6.0", "", { "peerDependencies": { "oxfmt": ">=0.79.0", "oxlint": ">=1.94.0", "oxlint-tsgolint": ">=7.0.2007", "typescript": ">=6.0.0" }, "optionalPeers": ["oxlint-tsgolint", "typescript"], "bin": { "gv-oxfmt": "bin/gv-oxfmt.js" } }, "sha512-MBStus2EIfIbUtsBtjUYPRD07S3T2KobQ1BTIdN9KWEEWB+95DKM32ao0TQrJ9UGEhFuxKbUliJ1T16UOoaxfQ=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.2", "", {}, "sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw=="],
 
