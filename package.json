@@ -36,7 +36,7 @@
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.6.2",
-    "obsidian": "^1.14.4",
+    "obsidian": "^1.16.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "tslib": "^2.9.1",
