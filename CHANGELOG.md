@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.8](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.7...1.7.8) (2026-12-08)
+
+
+### Miscellaneous Chores
+
+* **deps-dev:** Bump obsidian from 1.14.4 to 1.16.0 ([#155](https://github.com/eng618/obsidian-encrypted-folders/issues/155)) ([5d9826b](https://github.com/eng618/obsidian-encrypted-folders/commit/5d9826b5e5cdc0f0dd657e56cbfa6008104efbdf))
+* **deps-dev:** Bump the dev-tooling group across 1 directory with 4 updates ([#154](https://github.com/eng618/obsidian-encrypted-folders/issues/154)) ([2ae3ef0](https://github.com/eng618/obsidian-encrypted-folders/commit/2ae3ef0690c0ee56499bcb5766d8980e816ffb9b))
+
 ## [1.7.7](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.6...1.7.7) (2026-11-30)
 
 
