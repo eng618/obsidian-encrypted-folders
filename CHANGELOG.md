@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.9](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.8...1.7.9) (2026-12-14)
+
+
+### Miscellaneous Chores
+
+* **deps-dev:** Bump jsdom from 31.0.1 to 31.2.0 in the testing group ([#158](https://github.com/eng618/obsidian-encrypted-folders/issues/158)) ([802c4db](https://github.com/eng618/obsidian-encrypted-folders/commit/802c4db939282981e3711b34156384023f941be4))
+* **deps-dev:** Bump the dev-tooling group with 6 updates ([#157](https://github.com/eng618/obsidian-encrypted-folders/issues/157)) ([062511d](https://github.com/eng618/obsidian-encrypted-folders/commit/062511dc478b2ce64747f1d0efe39d1c9c1b1fed))
+
 ## [1.7.8](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.7...1.7.8) (2026-12-08)
 
 
