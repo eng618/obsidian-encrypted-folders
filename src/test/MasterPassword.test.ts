@@ -65,7 +65,9 @@ describe('FolderService master password flows', () => {
   beforeEach(() => {
     app = new App();
     encryptionService = new EncryptionService();
-    fileService = new FileService(app.vault, (file) => app.fileManager.trashFile(file));
+    fileService = new FileService(app.vault, async (file) => {
+      await app.fileManager.trashFile(file);
+    });
     masterRecord = null;
     failMasterSave = false;
     folderService = new FolderService(encryptionService, fileService, app, {

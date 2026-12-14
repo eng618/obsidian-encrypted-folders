@@ -14,7 +14,9 @@ describe('Performance guards', () => {
   beforeEach(() => {
     app = new App();
     const encryptionService = new EncryptionService();
-    fileService = new FileService(app.vault, (file) => app.fileManager.trashFile(file));
+    fileService = new FileService(app.vault, async (file) => {
+      await app.fileManager.trashFile(file);
+    });
     folderService = new FolderService(encryptionService, fileService, app);
   });
 

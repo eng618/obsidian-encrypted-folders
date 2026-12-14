@@ -56,7 +56,9 @@ export default class EncryptedFoldersPlugin extends Plugin {
     );
 
     this.encryptionService = new EncryptionService();
-    this.fileService = new FileService(this.app.vault, (file) => this.app.fileManager.trashFile(file));
+    this.fileService = new FileService(this.app.vault, async (file) => {
+      await this.app.fileManager.trashFile(file);
+    });
     this.folderService = new FolderService(this.encryptionService, this.fileService, this.app, {
       telemetry: this.telemetryService,
       masterPasswordStore: {
