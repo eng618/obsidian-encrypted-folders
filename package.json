@@ -34,7 +34,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "fast-check": "^4.11.0",
     "husky": "^9.1.7",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.2.0",
     "lint-staged": "^17.7.0",
     "obsidian": "^1.16.0",
     "oxfmt": "^0.82.0",
