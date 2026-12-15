@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.7.10](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.9...1.7.10) (2026-12-15)
+
+
+### Features
+
+* Add post-quantum schema agility and key-wrap abstraction (Tier 2) ([e82ab99](https://github.com/eng618/obsidian-encrypted-folders/commit/e82ab994401b1cfaf9317eaf85aa500d28847549))
+
+
+### Bug Fixes
+
+* Enforce iteration floor and add MAC on master-password record ([d6933e7](https://github.com/eng618/obsidian-encrypted-folders/commit/d6933e795851f7f7348ce72f4bbaff148268f1ff))
+
+
+### Code Refactoring
+
+* Make file deletion callback asynchronous in FileService initialization ([60451f4](https://github.com/eng618/obsidian-encrypted-folders/commit/60451f47946d026b38d29115e3af4d70a87a611a))
+
+
+### Documentation
+
+* Record quantum/post-quantum posture in threat model ([fcbd482](https://github.com/eng618/obsidian-encrypted-folders/commit/fcbd482f3d2607d205a3e6d53c4024b24094c0dc))
+
 ## [1.7.9](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.8...1.7.9) (2026-12-14)
 
 
