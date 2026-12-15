@@ -141,6 +141,22 @@ export class MetadataManager {
         invalidMetadata(`previousIterations must be >= ${this.MIN_KDF_ITERATIONS}`);
       }
     }
+    for (const field of [
+      'pqcMethod',
+      'pqcCiphertext',
+      'pqcPublicKey',
+      'pqcSalt',
+      'pqcIV',
+      'pqcMac',
+      'wrappedMasterKeyPQC',
+    ] as const) {
+      if (metadata[field] !== undefined && (typeof metadata[field] !== 'string' || metadata[field].length === 0)) {
+        invalidMetadata(`${field} must be a non-empty string`);
+      }
+    }
+    if (metadata.pqcIterations !== undefined && typeof metadata.pqcIterations !== 'number') {
+      invalidMetadata('pqcIterations must be a number');
+    }
 
     return parsed as FolderMetadata;
   }

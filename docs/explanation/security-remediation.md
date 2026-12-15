@@ -24,7 +24,7 @@ Reviewed the plugin against [Threat model](./threat-model.md) and [Security spec
 - **Recovery-key alphabet uses `byte % 56`.** Bias is small; the key stays well above 128 bits. Use rejection sampling.
 - **Master-password record does not enforce the iteration floor and has no MAC.** Derivation ignores the stored count today. Enforce the floor before any caller starts trusting `record.iterations`.
 - **Telemetry is on by default.** Payloads are allowlisted, and a stable id plus unlock/lock times go to the configured OpenPanel host.
-- **Post-quantum migration not yet implemented.** AES-256-GCM / PBKDF2-SHA256 provides ~128-bit effective post-quantum security against Grover's algorithm, but no post-quantum key encapsulation (e.g., ML-KEM) is used. A "harvest now, decrypt later" adversary could eventually break archived ciphertext. Tracked as Tier 2: add schema-agile metadata fields and hybrid wrapping once stable PQC libraries are available for the Web Crypto / WASM target.
+- **Post-quantum migration not yet implemented.** Schema agility is in place: `FolderMetadata` carries optional PQC fields (`pqcMethod`, `pqcCiphertext`, `pqcPublicKey`, `pqcSalt`, `pqcIterations`, `wrappedMasterKeyPQC`, `pqcIV`, `pqcMac`) and `EncryptionService` exposes `wrapMasterKeyPQC`/`unwrapMasterKeyPQC` as not-yet-implemented placeholders. AES-256-GCM / PBKDF2-SHA256 provides ~128-bit effective post-quantum security against Grover's algorithm, but no post-quantum key encapsulation (e.g., ML-KEM) is used. A "harvest now, decrypt later" adversary could eventually break archived ciphertext. Remaining work: implement hybrid classical + ML-KEM wrapping once stable PQC libraries are available for the Web Crypto / WASM target.
 
 ### Performance
 

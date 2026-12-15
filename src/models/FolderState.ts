@@ -30,6 +30,43 @@ export interface FolderMetadata {
   masterRecoveryIV?: string; // IV for the shared master recovery wrapping
   masterRecoveryMac?: string; // HMAC for the shared master recovery wrapping
   /**
+   * Post-quantum key encapsulation method used to wrap the master key.
+   * Present only when a PQC wrap exists alongside the classical AES wrap.
+   * Hybrid design: both wraps protect the same master key; either can unwrap it.
+   * Example: 'ML-KEM-768'. Not yet implemented; reserved for Tier 2.
+   */
+  pqcMethod?: string;
+  /**
+   * PQC encapsulation ciphertext (Base64). Used with the PQC private key to
+   * recover the shared secret that unwraps wrappedMasterKeyPQC.
+   */
+  pqcCiphertext?: string;
+  /**
+   * PQC public key (Base64) used for encapsulation. Stored so decapsulation
+   * can be performed with the corresponding private key derived from the password.
+   */
+  pqcPublicKey?: string;
+  /**
+   * Salt (Base64) for deriving the AES wrapping key from the PQC shared secret.
+   */
+  pqcSalt?: string;
+  /**
+   * KDF iterations for deriving the AES wrapping key from the PQC shared secret.
+   */
+  pqcIterations?: number;
+  /**
+   * Master key wrapped with the PQC-derived AES key (Base64).
+   */
+  wrappedMasterKeyPQC?: string;
+  /**
+   * IV (Base64) for the PQC-derived AES wrapping.
+   */
+  pqcIV?: string;
+  /**
+   * HMAC (Base64) for the PQC wrap metadata verification.
+   */
+  pqcMac?: string;
+  /**
    * Previous password wrap. Present only while a master-password rotation
    * has rewritten the current wrap and the new verifier is not yet durable,
    * or until the cleanup write finishes. Not a long-term second password.

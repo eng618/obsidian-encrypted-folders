@@ -111,4 +111,16 @@ describe('EncryptionService', () => {
     await cache.deriveSecretKeys('same-password', salt);
     expect(deriveCalls).toBe(3);
   });
+
+  test('wrapMasterKeyPQC throws because PQC is not yet implemented', async () => {
+    const masterKey = new Uint8Array([1, 2, 3]).buffer;
+    const publicKey = new Uint8Array([4, 5, 6]).buffer;
+    await expect(service.wrapMasterKeyPQC(masterKey, publicKey)).rejects.toThrow(/not yet implemented/);
+  });
+
+  test('unwrapMasterKeyPQC throws because PQC is not yet implemented', async () => {
+    const ciphertext = new Uint8Array([1, 2, 3]).buffer;
+    const privateKey = new Uint8Array([4, 5, 6]).buffer;
+    await expect(service.unwrapMasterKeyPQC(ciphertext, privateKey)).rejects.toThrow(/not yet implemented/);
+  });
 });

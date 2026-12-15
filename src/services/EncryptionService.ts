@@ -22,11 +22,38 @@ export interface IEncryptionService {
   deriveHmacKey(password: string, salt: Uint8Array): Promise<CryptoKey>;
   computeHmac(key: CryptoKey, data: ArrayBuffer): Promise<ArrayBuffer>;
   verifyHmac(key: CryptoKey, signature: ArrayBuffer, data: ArrayBuffer): Promise<boolean>;
+  /**
+   * Post-quantum key wrap. Placeholder for future ML-KEM integration.
+   * Not yet implemented; throws until a stable PQC library is available.
+   */
+  wrapMasterKeyPQC?(masterKey: ArrayBuffer, publicKey: BufferSource): Promise<PQCWrapResult>;
+  /**
+   * Post-quantum key unwrap. Placeholder for future ML-KEM integration.
+   * Not yet implemented; throws until a stable PQC library is available.
+   */
+  unwrapMasterKeyPQC?(ciphertext: BufferSource, privateKey: BufferSource): Promise<ArrayBuffer>;
 }
 
 export interface DerivedSecretKeys {
   encryptionKey: CryptoKey;
   hmacKey: CryptoKey;
+}
+
+/**
+ * Result of a post-quantum key wrap operation. Reserved for Tier 2;
+ * not yet implemented because no stable PQC library is available for the
+ * Web Crypto / WASM target. When implemented, the shared secret derived
+ * from the PQC encapsulation would be used with a KDF to produce an AES
+ * key that wraps the folder master key, providing hybrid classical + PQC
+ * protection so neither is a single point of failure.
+ */
+export interface PQCWrapResult {
+  ciphertext: ArrayBuffer; // PQC encapsulation ciphertext (e.g. ML-KEM ct)
+  publicKey: ArrayBuffer; // PQC public key (or ephemeral public key)
+  wrappedKey: ArrayBuffer; // Master key wrapped with PQC-derived AES key
+  iv: Uint8Array; // IV for the AES wrap
+  salt: Uint8Array; // Salt for KDF on the shared secret
+  mac: ArrayBuffer; // HMAC for wrap metadata verification
 }
 
 export class EncryptionService implements IEncryptionService {
@@ -187,6 +214,20 @@ export class EncryptionService implements IEncryptionService {
 
   async importKey(data: ArrayBuffer, extractable = false): Promise<CryptoKey> {
     return window.crypto.subtle.importKey('raw', data, { name: 'AES-GCM' }, extractable, ['encrypt', 'decrypt']);
+  }
+
+  async wrapMasterKeyPQC(_masterKey: ArrayBuffer, _publicKey: BufferSource): Promise<PQCWrapResult> {
+    throw new Error(
+      'PQC key wrap is not yet implemented. A stable post-quantum library (e.g. ML-KEM) ' +
+        'for the Web Crypto / WASM target is required before Tier 2 can proceed.',
+    );
+  }
+
+  async unwrapMasterKeyPQC(_ciphertext: BufferSource, _privateKey: BufferSource): Promise<ArrayBuffer> {
+    throw new Error(
+      'PQC key unwrap is not yet implemented. A stable post-quantum library (e.g. ML-KEM) ' +
+        'for the Web Crypto / WASM target is required before Tier 2 can proceed.',
+    );
   }
 }
 

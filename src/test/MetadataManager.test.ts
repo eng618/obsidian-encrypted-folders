@@ -197,6 +197,71 @@ describe('MetadataManager', () => {
     ).not.toThrow();
   });
 
+  test('should accept optional PQC fields and reject invalid ones', () => {
+    const base: FolderMetadata = {
+      version: 2,
+      schemaVersion: 3,
+      id: 'pqc-test-id',
+      encryptionMethod: 'AES-256-GCM',
+      kdfMethod: 'PBKDF2-SHA256',
+      salt: 'c2FsdA==',
+      iterations: 600000,
+      lockFile: 'obsidian-folder-meta.json',
+      testToken: 'dG9rZW4=',
+      wrappedMasterKey: 'd3JhcHBlZA==',
+      masterKeyIV: 'aXY=',
+    };
+    const withPQC: FolderMetadata = {
+      ...base,
+      pqcMethod: 'ML-KEM-768',
+      pqcCiphertext: 'dW5pcXVlLWN0',
+      pqcPublicKey: 'cHVibGljLWtleQ==',
+      pqcSalt: 'c2FsdA==',
+      pqcIterations: 600000,
+      wrappedMasterKeyPQC: 'd3JhcHBlZA==',
+      pqcIV: 'aXY=',
+      pqcMac: 'bWFj',
+    };
+    expect(() => metadataManager.parseMetadata(JSON.stringify(withPQC))).not.toThrow();
+
+    // Empty string PQC fields must be rejected.
+    expect(() => metadataManager.parseMetadata(JSON.stringify({ ...withPQC, pqcMethod: '' }))).toThrow(/pqcMethod/);
+    expect(() => metadataManager.parseMetadata(JSON.stringify({ ...withPQC, pqcIterations: 'not-a-number' }))).toThrow(
+      /pqcIterations/,
+    );
+  });
+
+  test('should parse legacy metadata without PQC fields (backward compatible)', () => {
+    const base: FolderMetadata = {
+      version: 2,
+      schemaVersion: 3,
+      id: 'legacy-id',
+      encryptionMethod: 'AES-256-GCM',
+      kdfMethod: 'PBKDF2-SHA256',
+      salt: 'c2FsdA==',
+      iterations: 600000,
+      lockFile: 'obsidian-folder-meta.json',
+      testToken: 'dG9rZW4=',
+      wrappedMasterKey: 'd3JhcHBlZA==',
+      masterKeyIV: 'aXY=',
+    };
+    const legacy: FolderMetadata = {
+      ...base,
+      pqcMethod: undefined,
+      pqcCiphertext: undefined,
+      pqcPublicKey: undefined,
+      pqcSalt: undefined,
+      pqcIterations: undefined,
+      wrappedMasterKeyPQC: undefined,
+      pqcIV: undefined,
+      pqcMac: undefined,
+    };
+    expect(() => metadataManager.parseMetadata(JSON.stringify(legacy))).not.toThrow();
+    const parsed = metadataManager.parseMetadata(JSON.stringify(legacy));
+    expect(parsed.pqcMethod).toBeUndefined();
+    expect(parsed.wrappedMasterKeyPQC).toBeUndefined();
+  });
+
   test('macsEqual compares in constant time and fails closed', () => {
     const a = metadataManager.arrayBufferToBase64(new Uint8Array([1, 2, 3]).buffer);
     const b = metadataManager.arrayBufferToBase64(new Uint8Array([1, 2, 3]).buffer);
