@@ -17,3 +17,13 @@
 - **Lost credentials**: without password and recovery key, data is unrecoverable. There is no backdoor.
 - **Huge files**: files over 64MB are refused rather than risking memory exhaustion; split them into smaller notes.
 - **Malicious Obsidian or OS**: a compromised host, malicious plugin with vault access, or keylogger defeats any vault-level encryption.
+
+## Quantum computing
+
+- **File contents at rest while locked**: AES-256-GCM is not broken by known quantum attacks. Grover's algorithm reduces effective security from 256 bits to ~128 bits, which remains computationally infeasible. No migration is required today.
+- **Password-derived keys**: PBKDF2-SHA256 at 600,000 iterations is not meaningfully weakened by quantum attacks; the iteration count is the dominant defense against offline guessing.
+- **Harvest now, decrypt later**: An adversary who archives your ciphertext today could decrypt it in the future if a cryptographically relevant quantum computer emerges and AES-256 is eventually broken. This plugin does not yet use post-quantum key encapsulation.
+- **Filenames, titles, directory structure**: Unencrypted by design (unchanged by quantum considerations).
+- **Recovery keys**: Protected by the same AES-256/PBKDF2 stack; same quantum posture as file contents.
+
+No post-quantum algorithms are currently used. Migration to hybrid classical + PQC (e.g., ML-KEM) wrapping is tracked as Tier 2 work and is paused pending stable Web Crypto / WASM library support.

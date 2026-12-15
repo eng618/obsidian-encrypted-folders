@@ -40,6 +40,7 @@ A secure, recursive folder encryption plugin for Obsidian. Protect entire direct
 - **Modular Service Architecture**: Decoupled core services (`MetadataManager`, `AutoLockManager`, `BatchProcessor`, `EncryptionService`) ensure strong separation of concerns, testability, and isolated security boundaries.
 - **Implementation**: Native [Web Crypto API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API) for maximum speed and security.
 - **Zero-Knowledge**: Your master password and derived keys are never stored on disk.
+- **Post-quantum posture**: AES-256-GCM retains ~128-bit effective security against quantum (Grover) attacks; no post-quantum key encapsulation is used yet. Migration to hybrid classical + PQC wrapping is planned once stable libraries are available.
 
 ## 🚀 How to Use
 
