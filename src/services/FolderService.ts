@@ -16,7 +16,7 @@ import { BatchProcessor } from './BatchProcessor';
 import type { EncryptionService } from './EncryptionService';
 import { KeyDerivationCache } from './EncryptionService';
 import type { FileService } from './FileService';
-import { MetadataManager } from './MetadataManager';
+import { MetadataManager, macsEqual } from './MetadataManager';
 import { bucketCount, type TelemetrySink } from './TelemetryService';
 
 export type { AutoLockSettings, IdleLockCountdown } from './AutoLockManager';
@@ -575,7 +575,21 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
   private async verifyMasterRecord(record: MasterPasswordRecord, password: string): Promise<boolean> {
     try {
       const salt = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.salt));
-      const { encryptionKey } = await this.encryptionService.deriveSecretKeys(password, salt);
+      const { encryptionKey, hmacKey } = await this.encryptionService.deriveSecretKeys(password, salt);
+
+      // Verify record integrity before trusting any field, especially iterations.
+      if (record.mac !== undefined) {
+        const validMac = await this.verifyMasterRecordMac(record, hmacKey);
+        if (!validMac) {
+          return false;
+        }
+      }
+
+      // Enforce the iteration floor before any caller trusts record.iterations.
+      if (record.iterations < MASTER_KDF_ITERATIONS) {
+        return false;
+      }
+
       const ciphertext = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.verifier));
       const iv = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.verifierIV));
       const plaintext = await this.encryptionService.decryptWithKey(ciphertext, encryptionKey, iv);
@@ -583,6 +597,37 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Computes a constant-time MAC over all master-password-record fields
+   * (except `mac` itself) so that tampering with `iterations` or any other
+   * parameter is detected before the record is trusted.
+   */
+  private async computeMasterRecordMac(record: MasterPasswordRecord, hmacKey: CryptoKey): Promise<string> {
+    const payload = [
+      record.salt,
+      record.verifier,
+      record.verifierIV,
+      String(record.iterations),
+      record.recoverySalt,
+      record.recoveryVerifier,
+      record.recoveryVerifierIV,
+      record.recoveryKeyEnvelope,
+      record.recoveryKeyEnvelopeIV,
+      String(record.createdAt),
+      String(record.updatedAt),
+    ].join(':');
+    const mac = await this.encryptionService.computeHmac(hmacKey, new TextEncoder().encode(payload).buffer);
+    return this.metadataManager.arrayBufferToBase64(mac);
+  }
+
+  private async verifyMasterRecordMac(record: MasterPasswordRecord, hmacKey: CryptoKey): Promise<boolean> {
+    if (!record.mac) {
+      return false;
+    }
+    const expected = await this.computeMasterRecordMac(record, hmacKey);
+    return macsEqual(expected, record.mac);
   }
 
   async verifyMasterPassword(password: string): Promise<boolean> {
@@ -777,7 +822,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     const recoverySalt = this.encryptionService.generateSalt();
     const recoveryBuilt = await this.buildMasterVerifier(key, recoverySalt);
 
-    const { encryptionKey } = await this.encryptionService.deriveSecretKeys(password, salt);
+    const { encryptionKey, hmacKey } = await this.encryptionService.deriveSecretKeys(password, salt);
     const envelope = await this.encryptionService.encryptWithKey(new TextEncoder().encode(key).buffer, encryptionKey);
 
     const now = Date.now();
@@ -794,6 +839,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       createdAt: now,
       updatedAt: now,
     };
+    record.mac = await this.computeMasterRecordMac(record, hmacKey);
     await store.save(record);
     this.telemetry?.trackEvent('master_password_setup', {});
     return key;
@@ -891,17 +937,19 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
 
     const { verifier, verifierIV } = await this.encryptKnownPhrase(newKey, MASTER_VERIFIER_PHRASE);
     const envelope = await this.encryptionService.encryptWithKey(new TextEncoder().encode(recoveryKey).buffer, newKey);
+    const rotatedRecord: MasterPasswordRecord = {
+      ...record,
+      salt: newSalt,
+      verifier,
+      verifierIV,
+      iterations: MASTER_KDF_ITERATIONS,
+      recoveryKeyEnvelope: this.metadataManager.arrayBufferToBase64(envelope.ciphertext),
+      recoveryKeyEnvelopeIV: this.metadataManager.arrayBufferToBase64(envelope.iv),
+      updatedAt: Date.now(),
+    };
+    rotatedRecord.mac = await this.computeMasterRecordMac(rotatedRecord, newHmac);
     try {
-      await store.save({
-        ...record,
-        salt: newSalt,
-        verifier,
-        verifierIV,
-        iterations: MASTER_KDF_ITERATIONS,
-        recoveryKeyEnvelope: this.metadataManager.arrayBufferToBase64(envelope.ciphertext),
-        recoveryKeyEnvelopeIV: this.metadataManager.arrayBufferToBase64(envelope.iv),
-        updatedAt: Date.now(),
-      });
+      await store.save(rotatedRecord);
     } catch (error: unknown) {
       const unrestored = await this.restoreMetadataSnapshots(snapshots);
       const reason = error instanceof Error ? error.message : String(error);

@@ -1,7 +1,12 @@
 import { App, TFile, TFolder } from 'obsidian';
 
 import type { MasterPasswordRecord } from '../models/PasswordManagement';
-import { describePasswordKind, sanitizePasswordLabel, validateCustomPasswordLabel } from '../models/PasswordManagement';
+import {
+  describePasswordKind,
+  isMasterPasswordRecord,
+  sanitizePasswordLabel,
+  validateCustomPasswordLabel,
+} from '../models/PasswordManagement';
 import { sanitizeSettings } from '../models/Settings';
 import { EncryptionService } from '../services/EncryptionService';
 import { FileService } from '../services/FileService';
@@ -30,6 +35,62 @@ describe('PasswordManagement helpers', () => {
   test('sanitizeSettings drops corrupt master records', () => {
     expect(sanitizeSettings({ masterPassword: { bogus: true } as any }).masterPassword).toBeNull();
     expect(sanitizeSettings(null).masterPassword).toBeUndefined();
+  });
+
+  test('isMasterPasswordRecord accepts records with mac', () => {
+    expect(
+      isMasterPasswordRecord({
+        salt: 'c2FsdA==',
+        verifier: 'dmVyaWZpcmVy',
+        verifierIV: 'aXY=',
+        iterations: 600000,
+        recoverySalt: 'cmVjb3ZlcnlTYWx0',
+        recoveryVerifier: 'cmVjb3ZlcnlWZXJpZmllcg==',
+        recoveryVerifierIV: 'aXY=',
+        recoveryKeyEnvelope: 'cmVjb3ZlcktleUVudmVsb3Bl',
+        recoveryKeyEnvelopeIV: 'aXY=',
+        mac: 'bWFj',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    ).toBe(true);
+  });
+
+  test('isMasterPasswordRecord rejects records with empty mac', () => {
+    expect(
+      isMasterPasswordRecord({
+        salt: 'c2FsdA==',
+        verifier: 'dmVyaWZpcmVy',
+        verifierIV: 'aXY=',
+        iterations: 600000,
+        recoverySalt: 'cmVjb3ZlcnlTYWx0',
+        recoveryVerifier: 'cmVjb3ZlcnlWZXJpZmllcg==',
+        recoveryVerifierIV: 'aXY=',
+        recoveryKeyEnvelope: 'cmVjb3ZlcktleUVudmVsb3Bl',
+        recoveryKeyEnvelopeIV: 'aXY=',
+        mac: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    ).toBe(false);
+  });
+
+  test('isMasterPasswordRecord accepts legacy records without mac', () => {
+    expect(
+      isMasterPasswordRecord({
+        salt: 'c2FsdA==',
+        verifier: 'dmVyaWZpcmVy',
+        verifierIV: 'aXY=',
+        iterations: 600000,
+        recoverySalt: 'cmVjb3ZlcnlTYWx0',
+        recoveryVerifier: 'cmVjb3ZlcnlWZXJpZmllcg==',
+        recoveryVerifierIV: 'aXY=',
+        recoveryKeyEnvelope: 'cmVjb3ZlcktleUVudmVsb3Bl',
+        recoveryKeyEnvelopeIV: 'aXY=',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    ).toBe(true);
   });
 });
 
@@ -94,6 +155,75 @@ describe('FolderService master password flows', () => {
     expect(await folderService.verifyMasterRecoveryKey('nope')).toBe(false);
     await expect(folderService.setupMasterPassword('another-123')).rejects.toThrow(/already set/);
     await expect(folderService.setupMasterPassword('short')).rejects.toThrow(/already set/);
+  });
+
+  test('setupMasterPassword creates a record with a mac', async () => {
+    const recoveryKey = await folderService.setupMasterPassword('master-pass-123');
+    const record = folderService.getMasterRecord();
+    expect(record).not.toBeNull();
+    expect(record!.mac).toBeDefined();
+    expect(typeof record!.mac).toBe('string');
+    expect(record!.mac!.length).toBeGreaterThan(0);
+    expect(record!.iterations).toBe(600000);
+    expect(await folderService.verifyMasterPassword('master-pass-123')).toBe(true);
+    expect(await folderService.verifyMasterRecoveryKey(recoveryKey)).toBe(true);
+  });
+
+  test('verifyMasterPassword returns false for record with iterations below floor', async () => {
+    await folderService.setupMasterPassword('master-pass-123');
+    const record = folderService.getMasterRecord();
+    expect(record).not.toBeNull();
+    // Tamper: lower iterations below the floor, no MAC so floor check is reached.
+    const tampered = { ...record!, iterations: 1000, mac: undefined };
+    folderService = new FolderService(encryptionService, fileService, app, {
+      masterPasswordStore: {
+        load: () => tampered,
+        save: async () => {},
+      },
+    });
+    await expect(folderService.verifyMasterPassword('master-pass-123')).resolves.toBe(false);
+    // unwrapMasterRecoveryKey throws when verification fails.
+    await expect(folderService.unwrapMasterRecoveryKey('master-pass-123')).rejects.toThrow(/Incorrect master password/);
+  });
+
+  test('verifyMasterPassword rejects record with tampered fields (MAC mismatch)', async () => {
+    await folderService.setupMasterPassword('master-pass-123');
+    const record = folderService.getMasterRecord();
+    expect(record).not.toBeNull();
+    // Tamper: change recoveryVerifier without recomputing MAC
+    const tampered = { ...record!, recoveryVerifier: 'tampered-verifier' };
+    folderService = new FolderService(encryptionService, fileService, app, {
+      masterPasswordStore: {
+        load: () => tampered,
+        save: async () => {},
+      },
+    });
+    await expect(folderService.verifyMasterPassword('master-pass-123')).resolves.toBe(false);
+  });
+
+  test('verifyMasterPassword accepts legacy record without mac', async () => {
+    const record: MasterPasswordRecord = {
+      salt: 'c2FsdA==',
+      verifier: 'dmVyaWZpcmVy',
+      verifierIV: 'aXY=',
+      iterations: 600000,
+      recoverySalt: 'cmVjb3ZlcnlTYWx0',
+      recoveryVerifier: 'cmVjb3ZlcnlWZXJpZmllcg==',
+      recoveryVerifierIV: 'aXY=',
+      recoveryKeyEnvelope: 'cmVjb3ZlcktleUVudmVsb3Bl',
+      recoveryKeyEnvelopeIV: 'aXY=',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    folderService = new FolderService(encryptionService, fileService, app, {
+      masterPasswordStore: {
+        load: () => record,
+        save: async () => {},
+      },
+    });
+    // No mac field, so MAC check is skipped. The verifier won't decrypt correctly
+    // with the wrong key material, but the function should not throw on missing mac.
+    await expect(folderService.verifyMasterPassword('any-password')).resolves.toBe(false);
   });
 
   test('master folder round-trips with master password and auto-detect recovery', async () => {

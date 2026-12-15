@@ -15,6 +15,12 @@ export interface MasterPasswordRecord {
   /** Master recovery key plaintext, AES-GCM encrypted with the master-derived key. */
   recoveryKeyEnvelope: string;
   recoveryKeyEnvelopeIV: string;
+  /**
+   * HMAC over all record fields (except this one) for integrity protection.
+   * Present on records created after the iteration-floor enforcement landed.
+   * Optional for backward compatibility with pre-existing records.
+   */
+  mac?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -74,6 +80,7 @@ export function isMasterPasswordRecord(value: unknown): value is MasterPasswordR
     typeof record.iterations === 'number' &&
     Number.isFinite(record.iterations) &&
     typeof record.createdAt === 'number' &&
-    typeof record.updatedAt === 'number'
+    typeof record.updatedAt === 'number' &&
+    (record.mac === undefined || (typeof record.mac === 'string' && record.mac.length > 0))
   );
 }
