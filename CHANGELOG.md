@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.7.12](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.11...1.7.12) (2026-12-22)
+
+
+### Code Refactoring
+
+* Centralize folder sessions and cache runtime protection status ([d15199d](https://github.com/eng618/obsidian-encrypted-folders/commit/d15199d9f580bb3780772ff6d50139e8bd0ce9e4))
+* Guard prompt retries and separate menus and settings ([0c8a121](https://github.com/eng618/obsidian-encrypted-folders/commit/0c8a121580bd3491cf6e5a7a6035846d81cac69f))
+* Isolate folder discovery and locked README rendering ([d612ba3](https://github.com/eng618/obsidian-encrypted-folders/commit/d612ba373c11f4ed782841d4c8a4a770b14a49c9))
+* Isolate master rotation and folder password management ([42f2dbf](https://github.com/eng618/obsidian-encrypted-folders/commit/42f2dbffbca07dba06234b9821b64ff815277485))
+* Separate encrypted file processing and binary format ([df7931b](https://github.com/eng618/obsidian-encrypted-folders/commit/df7931b1217f0d1c4ba63278272435a1163f08b0))
+* Share guarded folder restoration and typed operation outcomes ([56cd1d2](https://github.com/eng618/obsidian-encrypted-folders/commit/56cd1d2902ee58719a87f5b51aadef52486863cd))
+
+
+### Tests
+
+* Enforce coverage and verify targeted status updates and prompt disposal ([8b27598](https://github.com/eng618/obsidian-encrypted-folders/commit/8b27598ca75a45c76870fd02d0540db8c51734ae))
+* Split folder and master workflows and preserve a pre-refactor vault fixture ([58e8162](https://github.com/eng618/obsidian-encrypted-folders/commit/58e8162b4e7451dcee63cd0a4404eabc5132f1b2))
+
+
+### Build System
+
+* Align CI and Bun validation and isolate vault deployment ([2573623](https://github.com/eng618/obsidian-encrypted-folders/commit/2573623b9c0aa4aaba5f5e2298f868b5915da9a3))
+
 ## [1.7.11](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.10...1.7.11) (2026-12-22)
 
 
