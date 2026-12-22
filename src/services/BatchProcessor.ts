@@ -95,31 +95,7 @@ export class BatchProcessor {
   }
 
   collectPlaintextFiles(folder: TFolder): TFile[] {
-    const stack: TFolder[] = [folder];
-    const files: TFile[] = [];
-
-    while (stack.length > 0) {
-      const current = this.takeFolder(stack);
-      const children = [...current.children];
-      for (const child of children) {
-        if (child instanceof TFolder) {
-          stack.push(child);
-          continue;
-        }
-
-        if (!(child instanceof TFile)) {
-          continue;
-        }
-
-        if (this.isProtectedFile(child) || child.path.endsWith(this.LOCKED_EXTENSION)) {
-          continue;
-        }
-
-        files.push(child);
-      }
-    }
-
-    return files;
+    return this.collectProcessableFiles(folder, 'encrypt');
   }
 
   reportProgress(

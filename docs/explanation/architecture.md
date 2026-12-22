@@ -9,3 +9,5 @@ The UI owns reprocessing prompts and dismissal state. Service modules cannot dep
 FolderRegistry owns normalized discovery, parent lookup and debounced scans. FolderReadme renders the locked-folder instructions without vault access.
 
 FolderSession owns non-extractable handles and transition listeners. FolderStatusService caches counts by normalized path. Structural events invalidate related paths, while ordinary edits only record activity. Prompt dismissal affects only the coordinator.
+
+EncryptedFileFormat handles the existing ENC! header and buffer layout. EncryptedFileProcessor stages and promotes writes, restores payloads and rolls back interrupted batches. BatchProcessor selects eligible files for both warning counts and encryption.
