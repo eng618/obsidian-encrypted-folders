@@ -16,6 +16,8 @@ import { BatchProcessor } from './BatchProcessor';
 import type { EncryptionService } from './EncryptionService';
 import { KeyDerivationCache } from './EncryptionService';
 import type { FileService } from './FileService';
+import { FolderReadme } from './folders/FolderReadme';
+import { FolderRegistry } from './folders/FolderRegistry';
 import { MetadataManager, macsEqual } from './MetadataManager';
 import { bucketCount, type TelemetrySink } from './TelemetryService';
 
@@ -77,18 +79,10 @@ export class FolderService {
   private unlockedFolders: Map<string, CryptoKey> = new Map();
   private readonly transitioning = new Set<string>();
   private readonly transitionListeners = new Set<(folder: TFolder) => void>();
-  private encryptedFolders: Set<string> = new Set();
-  private syncDebounceTimer: number | null = null;
-  private fullScanRequested = false;
-  private lastFullScanAt = 0;
-  private readonly FULL_SCAN_STALE_MS = 60_000;
-  private encryptedParentCache: Map<string, TFolder | null> = new Map();
   private autoLockInProgress = false;
   private debugLogging = false;
 
-  private readonly META_FILE_NAME = 'obsidian-folder-meta.json';
   private readonly LOCKED_EXTENSION = '.locked';
-  private readonly README_FILE_NAME = 'README_ENCRYPTED.md';
   /**
    * Per-file processing cap. Encrypt/decrypt transiently holds ~3-4x the
    * file size in memory (plaintext + ciphertext + staged buffers), so
@@ -103,6 +97,13 @@ export class FolderService {
   private telemetry: TelemetrySink | undefined;
   private masterPasswordStore: MasterPasswordStore | undefined;
 
+  private readonly registry: FolderRegistry;
+  private readonly readme = new FolderReadme();
+  private readonly README_FILE_NAME = 'README_ENCRYPTED.md';
+  private readonly META_FILE_NAME = 'obsidian-folder-meta.json';
+  dispose() {
+    this.registry.dispose();
+  }
   constructor(
     private encryptionService: EncryptionService,
     private fileService: FileService,
@@ -117,6 +118,13 @@ export class FolderService {
     this.batchProcessor = deps.batchProcessor ?? new BatchProcessor([this.META_FILE_NAME, this.README_FILE_NAME]);
     this.telemetry = deps.telemetry;
     this.masterPasswordStore = deps.masterPasswordStore;
+    this.registry = new FolderRegistry(
+      fileService,
+      this.metadataManager,
+      (msg, data) => this.debug(msg, data),
+      () => this.clearCommittedPreviousWraps(),
+      () => this.onStatusChanged?.(),
+    );
   }
 
   setMasterPasswordStore(store: MasterPasswordStore | undefined): void {
@@ -141,7 +149,7 @@ export class FolderService {
   }
 
   recordActivityForPath(path: string, timestamp = Date.now()): void {
-    const folderKey = this.toFolderKey(path);
+    const folderKey = normalizePath(path);
     if (!this.unlockedFolders.has(folderKey)) {
       return;
     }
@@ -167,23 +175,8 @@ export class FolderService {
   }
 
   requestSyncFolders(reason = 'event', forceFullScan = false): void {
-    if (this.syncDebounceTimer) {
-      window.clearTimeout(this.syncDebounceTimer);
-    }
-    if (forceFullScan) {
-      this.fullScanRequested = true;
-    }
-
-    this.syncDebounceTimer = window.setTimeout(() => {
-      this.syncDebounceTimer = null;
-      const forceFull = this.fullScanRequested;
-      this.fullScanRequested = false;
-      void this.syncFolders(4, 300, forceFull).catch((error: unknown) => {
-        this.debug('syncFolders failed after request', { reason, error });
-      });
-    }, 1000);
+    return this.registry.requestSyncFolders(reason, forceFullScan);
   }
-
   debug(message: string, data?: unknown): void {
     if (!this.debugLogging) {
       return;
@@ -199,51 +192,9 @@ export class FolderService {
     console.debug(`[EncryptedFolders] ${message}`, data);
   }
 
-  private toFolderKey(path: string): string {
-    return normalizePath(path);
-  }
-
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => window.setTimeout(resolve, ms));
-  }
-
-  private getReadmePath(folderPath: string): string {
-    return normalizePath(`${folderPath}/${this.README_FILE_NAME}`);
-  }
-
-  private getFolderDisplayName(folder: TFolder): string {
-    if (folder.name && folder.name.trim().length > 0) {
-      return folder.name;
-    }
-
-    const segments = normalizePath(folder.path)
-      .split('/')
-      .filter((segment) => segment.length > 0);
-    return segments.length > 0 ? segments[segments.length - 1] : folder.path;
-  }
-
-  private buildReadmeContent(folder: TFolder): string {
-    const folderName = this.getFolderDisplayName(folder);
-    return `
-# Encrypted files in ${folderName}
-
-**Obsidian Encrypted Folders** protects the contents of the \`.locked\` files in this folder.
-
-Files added while the folder is locked can still be readable without a password. If you see a warning, right-click or long-press this folder and choose the **Encrypt** action showing the number of unencrypted files.
-
-### 🔑 How to unlock
-
-1. Desktop: Right-click this folder in the file explorer, then select **Unlock folder**.
-2. Mobile: Long-press this folder in the file explorer, then select **Unlock folder**.
-3. Enter your password to restore your files.
-
-*Note: The ".locked" files are your encrypted data. Do not delete or modify them while the folder is locked.*
-`.trim();
-  }
-
   private getTrackedFolderKey(item: TFile | TFolder): string | null {
     if (item instanceof TFolder) {
-      const folderKey = this.toFolderKey(item.path);
+      const folderKey = normalizePath(item.path);
       if (this.unlockedFolders.has(folderKey)) {
         return folderKey;
       }
@@ -254,7 +205,7 @@ Files added while the folder is locked can still be readable without a password.
       return null;
     }
 
-    const parentKey = this.toFolderKey(encryptedParent.path);
+    const parentKey = normalizePath(encryptedParent.path);
     return this.unlockedFolders.has(parentKey) ? parentKey : null;
   }
 
@@ -360,7 +311,7 @@ Files added while the folder is locked can still be readable without a password.
 
   getFoldersWithPlaintext(): { path: string; count: number }[] {
     const pending: { path: string; count: number }[] = [];
-    for (const path of this.encryptedFolders) {
+    for (const path of this.registry.encryptedFolders) {
       const folder = this.fileService.getAbstractFileByPath(path);
       if (!(folder instanceof TFolder) || this.isTransitioning(folder)) continue;
       const count = this.getPlaintextFilesInLockedFolder(folder).length;
@@ -375,11 +326,11 @@ Files added while the folder is locked can still be readable without a password.
   }
 
   isTransitioning(folder: TFolder): boolean {
-    return this.transitioning.has(this.toFolderKey(folder.path));
+    return this.transitioning.has(normalizePath(folder.path));
   }
 
   private beginTransition(folder: TFolder, reprocessing = false): () => void {
-    const key = this.toFolderKey(folder.path);
+    const key = normalizePath(folder.path);
     if (this.transitioning.has(key)) {
       throw new Error('A folder operation is already in progress.');
     }
@@ -425,11 +376,11 @@ Files added while the folder is locked can still be readable without a password.
     }
 
     if (metadata.state === 'locking') {
-      const readmePath = this.getReadmePath(folder.path);
+      const readmePath = this.readme.getReadmePath(folder.path);
       if (!this.fileService.exists(readmePath)) {
         await this.fileService.writeBinary(
           readmePath,
-          new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
+          new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
         );
       }
       await this.transitionMetadataState(folder, metadata, 'locked');
@@ -545,8 +496,8 @@ Files added while the folder is locked can still be readable without a password.
             expectedLockedFiles: encryptedCount,
           };
           await this.fileService.writeBinary(
-            this.getReadmePath(folder.path),
-            new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
+            this.readme.getReadmePath(folder.path),
+            new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
           );
           metadata = await this.transitionMetadataState(folder, metadata, 'locked');
         } catch (error: unknown) {
@@ -554,7 +505,7 @@ Files added while the folder is locked can still be readable without a password.
           throw error instanceof Error ? error : new Error(String(error));
         }
       } else {
-        this.unlockedFolders.set(this.toFolderKey(folder.path), masterKey);
+        this.unlockedFolders.set(normalizePath(folder.path), masterKey);
         this.recordActivityForPath(folder.path);
         metadata = await this.transitionMetadataState(folder, metadata, 'unlocked');
       }
@@ -562,8 +513,8 @@ Files added while the folder is locked can still be readable without a password.
       finish();
     }
 
-    this.encryptedFolders.add(this.toFolderKey(folder.path));
-    this.encryptedParentCache.clear();
+    this.registry.encryptedFolders.add(normalizePath(folder.path));
+    this.invalidateEncryptedParentCache();
     this.debug('encrypted folder created', { folder: folder.path, state: metadata.state });
     this.telemetry?.trackEvent('folder_encrypted', {
       lock_immediately: lockImmediately,
@@ -1093,7 +1044,7 @@ Files added while the folder is locked can still be readable without a password.
 
   async listFolderPasswordKinds(): Promise<FolderPasswordSummary[]> {
     const summaries: FolderPasswordSummary[] = [];
-    for (const path of Array.from(this.encryptedFolders)) {
+    for (const path of Array.from(this.registry.encryptedFolders)) {
       const folder = this.fileService.getAbstractFileByPath(path);
       if (!(folder instanceof TFolder)) {
         continue;
@@ -1236,11 +1187,11 @@ Files added while the folder is locked can still be readable without a password.
       }
       metadata = await this.transitionMetadataState(folder, metadata, 'unlocking');
       const decryptErrors = await this.decryptFolderContents(folder, masterKey, options);
-      const readmeFile = this.fileService.getFile(this.getReadmePath(folder.path));
+      const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
       if (readmeFile) {
         await this.fileService.deleteFile(readmeFile);
       }
-      this.unlockedFolders.set(this.toFolderKey(folder.path), masterKey);
+      this.unlockedFolders.set(normalizePath(folder.path), masterKey);
       this.recordActivityForPath(folder.path);
       const partialError =
         decryptErrors.length > 0
@@ -1652,110 +1603,21 @@ Files added while the folder is locked can still be readable without a password.
     return new Uint8Array(view);
   }
 
-  private async scanAdapterTree(basePath: string, discovered: Set<string>): Promise<void> {
-    const result = await this.fileService.list(basePath);
-
-    for (const filePath of result.files) {
-      if (filePath.endsWith(`/${this.META_FILE_NAME}`)) {
-        const folderPath = normalizePath(filePath.slice(0, -`/${this.META_FILE_NAME}`.length));
-        discovered.add(this.toFolderKey(folderPath));
-      }
-    }
-
-    for (const folderPath of result.folders) {
-      await this.scanAdapterTree(folderPath, discovered);
-    }
-  }
-
   async syncFolders(retries = 3, retryDelayMs = 300, forceFullScan = false): Promise<void> {
-    const discovered = new Set<string>();
-
-    const indexedFiles = this.fileService.getFiles();
-    for (const file of indexedFiles) {
-      if (file.name === this.META_FILE_NAME) {
-        discovered.add(this.toFolderKey(file.parent?.path ?? ''));
-      }
-    }
-
-    // The adapter tree walk catches meta files the index hasn't picked up
-    // yet (slow sync/index lag), but costs a request per folder. Run it on
-    // structural events, when the index found nothing, or when the last
-    // full scan is stale — not on every debounced event.
-    const fullScanStale = Date.now() - this.lastFullScanAt > this.FULL_SCAN_STALE_MS;
-    if (forceFullScan || fullScanStale || discovered.size === 0) {
-      try {
-        await this.scanAdapterTree('', discovered);
-      } catch (error: unknown) {
-        this.debug('adapter scan failed', error);
-      }
-      this.lastFullScanAt = Date.now();
-    }
-
-    this.encryptedFolders = new Set(Array.from(discovered).filter((value) => value.length > 0));
-    this.encryptedParentCache.clear();
-
-    if (this.encryptedFolders.size === 0 && retries > 1) {
-      await this.sleep(retryDelayMs);
-      await this.syncFolders(retries - 1, retryDelayMs, forceFullScan);
-      return;
-    }
-
-    await this.clearCommittedPreviousWraps();
-
-    this.onStatusChanged?.();
-    this.debug('syncFolders complete', { discovered: this.encryptedFolders.size });
+    return this.registry.syncFolders(retries, retryDelayMs, forceFullScan);
   }
-
   isEncryptedFolder(folder: TFolder): boolean {
-    const folderKey = this.toFolderKey(folder.path);
-    if (this.encryptedFolders.has(folderKey)) {
-      return true;
-    }
-
-    const metaPath = this.metadataManager.getMetaPath(folder.path);
-    const exists = this.fileService.exists(metaPath);
-
-    if (exists) {
-      this.encryptedFolders.add(folderKey);
-      return true;
-    }
-
-    return false;
+    return this.registry.isEncryptedFolder(folder);
   }
-
   getEncryptedParent(file: TFile | TFolder): TFolder | null {
-    const cacheKey = this.toFolderKey(file.path);
-    const cached = this.encryptedParentCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    let parent = file.parent;
-    while (parent) {
-      const metaPath = this.metadataManager.getMetaPath(parent.path);
-      if (this.fileService.getFile(metaPath)) {
-        this.encryptedParentCache.set(cacheKey, parent);
-        return parent;
-      }
-      parent = parent.parent;
-    }
-    this.encryptedParentCache.set(cacheKey, null);
-    return null;
+    return this.registry.getEncryptedParent(file);
   }
-
-  /**
-   * Drops memoized encrypted-parent lookups. Called on any structural
-   * vault change (create/delete/rename) and after internal mutations;
-   * lookups between structural events are pure reads.
-   */
   invalidateEncryptedParentCache(): void {
-    this.encryptedParentCache.clear();
+    return this.registry.invalidateEncryptedParentCache();
   }
-
   isInsideEncryptedFolder(file: TFile | TFolder): boolean {
-    return this.getEncryptedParent(file) !== null;
+    return this.registry.isInsideEncryptedFolder(file);
   }
-
   private async getMasterKeyFromSecret(
     metadata: FolderMetadata,
     secret: string,
@@ -1907,12 +1769,12 @@ Files added while the folder is locked can still be readable without a password.
 
       const decryptErrors = await this.decryptFolderContents(folder, masterKey, options);
 
-      const readmeFile = this.fileService.getFile(this.getReadmePath(folder.path));
+      const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
       if (readmeFile) {
         await this.fileService.deleteFile(readmeFile);
       }
 
-      this.unlockedFolders.set(this.toFolderKey(folder.path), masterKey);
+      this.unlockedFolders.set(normalizePath(folder.path), masterKey);
       this.recordActivityForPath(folder.path);
       metadata = await this.migrateMissingMac(metadata, hmacKey, isRecovery);
       // Partial failures leave restorable files behind as .locked; record
@@ -2000,10 +1862,10 @@ Files added while the folder is locked can still be readable without a password.
         },
       );
 
-      if (!this.fileService.exists(this.getReadmePath(folder.path))) {
+      if (!this.fileService.exists(this.readme.getReadmePath(folder.path))) {
         await this.fileService.writeBinary(
-          this.getReadmePath(folder.path),
-          new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
+          this.readme.getReadmePath(folder.path),
+          new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
         );
       }
 
@@ -2027,7 +1889,7 @@ Files added while the folder is locked can still be readable without a password.
   }
 
   async lockFolder(folder: TFolder, options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
-    const folderKey = this.toFolderKey(folder.path);
+    const folderKey = normalizePath(folder.path);
     const key = this.unlockedFolders.get(folderKey);
     if (!key) {
       return;
@@ -2047,8 +1909,8 @@ Files added while the folder is locked can still be readable without a password.
         expectedLockedFiles: encryptedCount,
       };
       await this.fileService.writeBinary(
-        this.getReadmePath(folder.path),
-        new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
+        this.readme.getReadmePath(folder.path),
+        new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
       );
       this.unlockedFolders.delete(folderKey);
       this.autoLockManager.removePath(folderKey);
@@ -2072,12 +1934,12 @@ Files added while the folder is locked can still be readable without a password.
   }
 
   isUnlocked(folder: TFolder): boolean {
-    return this.unlockedFolders.has(this.toFolderKey(folder.path));
+    return this.unlockedFolders.has(normalizePath(folder.path));
   }
 
   updatePath(oldPath: string, newPath: string): void {
-    const oldKey = this.toFolderKey(oldPath);
-    const newKey = this.toFolderKey(newPath);
+    const oldKey = normalizePath(oldPath);
+    const newKey = normalizePath(newPath);
 
     const key = this.unlockedFolders.get(oldKey);
     if (key) {
@@ -2087,19 +1949,19 @@ Files added while the folder is locked can still be readable without a password.
 
     this.autoLockManager.updatePath(oldKey, newKey);
 
-    if (this.encryptedFolders.has(oldKey)) {
-      this.encryptedFolders.delete(oldKey);
-      this.encryptedFolders.add(newKey);
+    if (this.registry.encryptedFolders.has(oldKey)) {
+      this.registry.encryptedFolders.delete(oldKey);
+      this.registry.encryptedFolders.add(newKey);
     }
-    this.encryptedParentCache.clear();
+    this.invalidateEncryptedParentCache();
   }
 
   removePath(path: string): void {
-    const key = this.toFolderKey(path);
+    const key = normalizePath(path);
     this.unlockedFolders.delete(key);
     this.autoLockManager.removePath(key);
-    this.encryptedFolders.delete(key);
-    this.encryptedParentCache.clear();
+    this.registry.encryptedFolders.delete(key);
+    this.invalidateEncryptedParentCache();
   }
 
   async removeEncryption(folder: TFolder, password?: string, isRecovery = false): Promise<boolean> {
@@ -2125,15 +1987,15 @@ Files added while the folder is locked can still be readable without a password.
       await this.fileService.deleteFile(metaFile);
     }
 
-    const readmeFile = this.fileService.getFile(this.getReadmePath(folder.path));
+    const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
     if (readmeFile) {
       await this.fileService.deleteFile(readmeFile);
     }
 
-    this.unlockedFolders.delete(this.toFolderKey(folder.path));
-    this.autoLockManager.removePath(this.toFolderKey(folder.path));
-    this.encryptedFolders.delete(this.toFolderKey(folder.path));
-    this.encryptedParentCache.clear();
+    this.unlockedFolders.delete(normalizePath(folder.path));
+    this.autoLockManager.removePath(normalizePath(folder.path));
+    this.registry.encryptedFolders.delete(normalizePath(folder.path));
+    this.invalidateEncryptedParentCache();
     this.telemetry?.trackEvent('encryption_removed', {});
 
     return true;

@@ -163,6 +163,7 @@ export default class EncryptedFoldersPlugin extends Plugin {
   }
 
   onunload() {
+    this.folderService.dispose();
     this.telemetryService?.trackEvent('plugin_unloaded', {});
     this.reprocessCoordinator?.dispose();
     void this.folderService.lockAllFolders(undefined, 'unload');

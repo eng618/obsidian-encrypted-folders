@@ -5,3 +5,5 @@ The integration suites under `src/test/integration` use real Web Crypto with an 
 At cde3542 the original 147 tests took 49.60 seconds with coverage. Statements reached 86.18%, branches 75.57%, functions 88.10% and lines 86.34% with UI and models excluded. The production bundle measured 99.87 kB (25.22 kB gzip).
 
 The UI owns reprocessing prompts and dismissal state. Service modules cannot depend on UI code. The validation script checks runtime imports for cycles.
+
+FolderRegistry owns normalized discovery, parent lookup and debounced scans. FolderReadme renders the locked-folder instructions without vault access.
