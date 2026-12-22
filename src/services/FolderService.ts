@@ -1,9 +1,9 @@
 import type { App, TFile } from 'obsidian';
 import { TFolder, normalizePath } from 'obsidian';
 
-import type { FolderLifecycleState, FolderMetadata } from '../models/FolderState';
+import type { FolderMetadata } from '../models/FolderState';
+import { completed } from '../models/OperationResult';
 import type { FolderPasswordKind, MasterPasswordRecord } from '../models/PasswordManagement';
-import { sanitizePasswordLabel } from '../models/PasswordManagement';
 import type { AutoLockSettings, IdleLockCountdown } from './AutoLockManager';
 import { AutoLockManager } from './AutoLockManager';
 import type { FolderProcessingOptions } from './BatchProcessor';
@@ -13,6 +13,7 @@ import { KeyDerivationCache } from './EncryptionService';
 import { EncryptedFileFormat } from './files/EncryptedFileFormat';
 import { EncryptedFileProcessor } from './files/EncryptedFileProcessor';
 import type { FileService } from './FileService';
+import { FolderLifecycle } from './folders/FolderLifecycle';
 import { FolderReadme } from './folders/FolderReadme';
 import { FolderRegistry } from './folders/FolderRegistry';
 import { FolderSession } from './folders/FolderSession';
@@ -104,6 +105,7 @@ export class FolderService {
   private readonly master: MasterPasswordService;
   private readonly passwords: FolderPasswordService;
   private readonly rotation: MasterPasswordRotation;
+  private readonly lifecycle: FolderLifecycle;
   constructor(
     private encryptionService: EncryptionService,
     private fileService: FileService,
@@ -162,6 +164,22 @@ export class FolderService {
         this.status.invalidate();
         this.onStatusChanged?.();
       },
+    );
+    this.lifecycle = new FolderLifecycle(
+      this,
+      this.session,
+      this.registry,
+      this.status,
+      this.readme,
+      this.passwords,
+      this.metadataManager,
+      this.batchProcessor,
+      this.autoLockManager,
+      this.format,
+      encryptionService,
+      fileService,
+      this.telemetry,
+      this.META_FILE_NAME,
     );
   }
 
@@ -318,27 +336,6 @@ export class FolderService {
     return this.runAutoLock('idle', expiredPaths);
   }
 
-  private async readMetadata(folder: TFolder): Promise<FolderMetadata | null> {
-    return this.metadataManager.readMetadata(folder);
-  }
-
-  private async writeMetadata(folderPath: string, metadata: FolderMetadata): Promise<void> {
-    await this.metadataManager.writeMetadata(folderPath, metadata);
-  }
-
-  private async transitionMetadataState(
-    folder: TFolder,
-    metadata: FolderMetadata,
-    state: FolderLifecycleState,
-    lastError?: string,
-  ): Promise<FolderMetadata> {
-    return this.metadataManager.transitionMetadataState(folder, metadata, state, lastError);
-  }
-
-  private countLockedFiles(folder: TFolder): number {
-    return this.batchProcessor.countLockedFiles(folder);
-  }
-
   getPlaintextFilesInLockedFolder(folder: TFolder): TFile[] {
     if (!this.isEncryptedFolder(folder) || this.isUnlocked(folder)) {
       return [];
@@ -374,42 +371,9 @@ export class FolderService {
     return this.getFolderStatus(folder).kind === 'partially-encrypted' ? folder : null;
   }
 
-  async reconcileFolderState(folder: TFolder): Promise<void> {
-    if (this.isTransitioning(folder)) return;
-    let metadata;
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch (error: unknown) {
-      // Event-path caller; corrupt metadata cannot be reconciled. Log and
-      // leave the folder locked rather than throwing into an unhandled
-      // rejection or treating it as unencrypted.
-      this.status.markError(folder);
-      this.debug('reconcile skipped: unreadable metadata', { folder: folder.path, error: String(error) });
-      return;
-    }
-    if (!metadata || this.isTransitioning(folder)) {
-      return;
-    }
-
-    if (metadata.state === 'locking') {
-      const readmePath = this.readme.getReadmePath(folder.path);
-      if (!this.fileService.exists(readmePath)) {
-        await this.fileService.writeBinary(
-          readmePath,
-          new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
-        );
-      }
-      await this.transitionMetadataState(folder, metadata, 'locked');
-      return;
-    }
-
-    if (metadata.state === 'unlocking') {
-      const lockedFiles = this.countLockedFiles(folder);
-      const nextState: FolderLifecycleState = lockedFiles === 0 ? 'unlocked' : 'locked';
-      await this.transitionMetadataState(folder, metadata, nextState);
-    }
+  async reconcileFolderState(folder: TFolder) {
+    return this.lifecycle.reconcileFolderState(folder);
   }
-
   async createEncryptedFolder(
     folder: TFolder,
     password: string,
@@ -417,133 +381,8 @@ export class FolderService {
     options?: FolderProcessingOptions,
     passwordOptions?: CreateEncryptedFolderPasswordOptions,
   ): Promise<string> {
-    if (this.isInsideEncryptedFolder(folder)) {
-      throw new Error('Nested encryption is not allowed. A parent folder is already encrypted.');
-    }
-
-    const kind: FolderPasswordKind = passwordOptions?.kind ?? 'custom';
-    const label = kind === 'custom' ? sanitizePasswordLabel(passwordOptions?.label) : undefined;
-    let masterRecoveryKey: string | undefined;
-    if (kind === 'master') {
-      const record = this.masterPasswordStore?.load();
-      if (!record) {
-        throw new Error('Master password is not set up. Set it up in settings first.');
-      }
-      if (!passwordOptions?.masterRecoveryKey) {
-        throw new Error('Master recovery key material is required to encrypt with the master password.');
-      }
-      masterRecoveryKey = passwordOptions.masterRecoveryKey;
-    }
-
-    const recoveryKey = kind === 'master' ? masterRecoveryKey : this.generateRecoveryKey();
-    if (recoveryKey === undefined) {
-      throw new Error('Master recovery key material is required to encrypt with the master password.');
-    }
-    const tempExportableKey = await this.encryptionService.generateMasterKey(true);
-    const masterKeyRaw = await this.encryptionService.exportKey(tempExportableKey);
-    const masterKey = await this.encryptionService.importKey(masterKeyRaw, false);
-
-    const salt = this.encryptionService.generateSalt();
-    // Single PBKDF2 execution split into wrapping + MAC keys (previously two).
-    const { encryptionKey: derivedKey, hmacKey } = await this.encryptionService.deriveSecretKeys(password, salt);
-    const wrappedResult = await this.encryptionService.encryptWithKey(masterKeyRaw, derivedKey);
-
-    const recoverySalt = this.encryptionService.generateSalt();
-    const { encryptionKey: recoveryDerivedKey, hmacKey: recoveryHmacKey } =
-      await this.encryptionService.deriveSecretKeys(recoveryKey, recoverySalt);
-    const recoveryWrappedResult = await this.encryptionService.encryptWithKey(masterKeyRaw, recoveryDerivedKey);
-
-    const testPhrase = 'OBSIDIAN_ENCRYPTED_VERIFICATION';
-    const encoder = new TextEncoder();
-    const testResult = await this.encryptionService.encryptWithKey(encoder.encode(testPhrase).buffer, masterKey);
-    const combinedToken = this.format.combineBuffers(testResult.iv, testResult.ciphertext);
-
-    let metadata: FolderMetadata = {
-      version: 2,
-      schemaVersion: 3,
-      id: window.crypto.randomUUID(),
-      encryptionMethod: 'AES-256-GCM',
-      kdfMethod: 'PBKDF2-SHA256',
-      salt: this.metadataManager.arrayBufferToBase64(salt),
-      iterations: 600000,
-      lockFile: this.META_FILE_NAME,
-      testToken: this.metadataManager.arrayBufferToBase64(combinedToken),
-      wrappedMasterKey: this.metadataManager.arrayBufferToBase64(wrappedResult.ciphertext),
-      masterKeyIV: this.metadataManager.arrayBufferToBase64(wrappedResult.iv),
-      recoverySalt: this.metadataManager.arrayBufferToBase64(recoverySalt),
-      wrappedMasterKeyRecovery: this.metadataManager.arrayBufferToBase64(recoveryWrappedResult.ciphertext),
-      recoveryIV: this.metadataManager.arrayBufferToBase64(recoveryWrappedResult.iv),
-      passwordKind: kind,
-      passwordLabel: label,
-      state: lockImmediately ? 'locking' : 'unlocked',
-      lastTransitionAt: Date.now(),
-    };
-
-    // Master folders additionally wrap the folder key with the shared master
-    // recovery key so one recovery key opens every master folder.
-    if (kind === 'master') {
-      const record = this.masterPasswordStore?.load();
-      if (!record) {
-        throw new Error('Master password is not set up. Set it up in settings first.');
-      }
-      const masterRecoverySalt = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.recoverySalt));
-      const { encryptionKey: sharedKey, hmacKey: sharedHmac } = await this.encryptionService.deriveSecretKeys(
-        recoveryKey,
-        masterRecoverySalt,
-      );
-      const sharedWrapped = await this.encryptionService.encryptWithKey(masterKeyRaw, sharedKey);
-      metadata.wrappedMasterKeyMasterRecovery = this.metadataManager.arrayBufferToBase64(sharedWrapped.ciphertext);
-      metadata.masterRecoveryIV = this.metadataManager.arrayBufferToBase64(sharedWrapped.iv);
-      metadata.masterRecoveryMac = await this.metadataManager.computeMetadataMacWithKey(metadata, sharedHmac);
-    }
-
-    metadata.mac = await this.metadataManager.computeMetadataMacWithKey(metadata, hmacKey);
-    metadata.recoveryMac = await this.metadataManager.computeMetadataMacWithKey(metadata, recoveryHmacKey);
-
-    const finish = this.session.beginTransition(folder);
-    try {
-      await this.writeMetadata(folder.path, metadata);
-
-      if (lockImmediately) {
-        try {
-          const encryptedCount = await this.encryptFolderContents(folder, masterKey, options);
-          metadata = {
-            ...metadata,
-            expectedLockedFiles: encryptedCount,
-          };
-          await this.fileService.writeBinary(
-            this.readme.getReadmePath(folder.path),
-            new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
-          );
-          metadata = await this.transitionMetadataState(folder, metadata, 'locked');
-        } catch (error: unknown) {
-          await this.transitionMetadataState(folder, metadata, 'error', String(error));
-          throw error instanceof Error ? error : new Error(String(error));
-        }
-      } else {
-        this.session.unlock(normalizePath(folder.path), masterKey);
-        this.recordActivityForPath(folder.path);
-        metadata = await this.transitionMetadataState(folder, metadata, 'unlocked');
-      }
-    } finally {
-      finish();
-    }
-
-    this.registry.encryptedFolders.add(normalizePath(folder.path));
-    this.status.invalidate();
-    this.invalidateEncryptedParentCache();
-    this.debug('encrypted folder created', { folder: folder.path, state: metadata.state });
-    this.telemetry?.trackEvent('folder_encrypted', {
-      lock_immediately: lockImmediately,
-      password_kind: kind,
-      file_count_bucket:
-        lockImmediately && typeof metadata.expectedLockedFiles === 'number'
-          ? bucketCount(metadata.expectedLockedFiles)
-          : 'pending',
-    });
-    return recoveryKey;
+    return this.lifecycle.createEncryptedFolder(folder, password, lockImmediately, options, passwordOptions);
   }
-
   generateRecoveryKey(): string {
     return this.master.generateRecoveryKey();
   }
@@ -594,69 +433,8 @@ export class FolderService {
     options?: FolderProcessingOptions,
     derivationCache?: KeyDerivationCache,
   ): Promise<boolean> {
-    if (await this.unlockFolder(folder, secret, false, options, derivationCache)) {
-      return true;
-    }
-    let metadata: FolderMetadata | null = null;
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch {
-      return false;
-    }
-    if (!metadata || this.getFolderPasswordKind(metadata) !== 'master') {
-      return false;
-    }
-    if (!metadata.wrappedMasterKeyMasterRecovery || !metadata.masterRecoveryIV) {
-      return false;
-    }
-    const record = this.masterPasswordStore?.load();
-    if (!record) {
-      return false;
-    }
-    const finish = this.session.beginTransition(folder);
-    try {
-      const salt = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.recoverySalt));
-      const { encryptionKey } = derivationCache
-        ? await derivationCache.deriveSecretKeys(secret, salt)
-        : await this.encryptionService.deriveSecretKeys(secret, salt);
-      const wrappedMK = new Uint8Array(
-        this.metadataManager.base64ToArrayBuffer(metadata.wrappedMasterKeyMasterRecovery),
-      );
-      const mkIV = new Uint8Array(this.metadataManager.base64ToArrayBuffer(metadata.masterRecoveryIV));
-      const masterKeyRaw = await this.encryptionService.decryptWithKey(wrappedMK, encryptionKey, mkIV);
-      const masterKey = await this.encryptionService.importKey(masterKeyRaw, false);
-      // Reuse the standard path for file decryption + state transitions by
-      // re-entering unlock via a synthetic success: decrypt contents here.
-      const lockedFiles = this.countLockedFiles(folder);
-      const expectedLockedFiles = metadata.expectedLockedFiles;
-      if (typeof expectedLockedFiles === 'number' && expectedLockedFiles > 0 && lockedFiles < expectedLockedFiles) {
-        throw new Error(
-          `Encrypted files are still syncing (${lockedFiles}/${expectedLockedFiles}). Please wait and try again.`,
-        );
-      }
-      metadata = await this.transitionMetadataState(folder, metadata, 'unlocking');
-      const decryptErrors = await this.decryptFolderContents(folder, masterKey, options);
-      const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
-      if (readmeFile) {
-        await this.fileService.deleteFile(readmeFile);
-      }
-      this.session.unlock(normalizePath(folder.path), masterKey);
-      this.recordActivityForPath(folder.path);
-      const partialError =
-        decryptErrors.length > 0
-          ? `Partial decrypt: ${decryptErrors.length} file(s) could not be restored and remain locked: ${decryptErrors.map((e) => e.path).join(', ')}`
-          : undefined;
-      await this.transitionMetadataState(folder, metadata, 'unlocked', partialError);
-      this.telemetry?.trackEvent('folder_unlocked', { via: 'master_recovery_auto', success: true });
-      return true;
-    } catch (error: unknown) {
-      this.debug('master recovery auto-detect failed', { folder: folder.path, error: String(error) });
-      return false;
-    } finally {
-      finish();
-    }
+    return completed(await this.lifecycle.run(folder, secret, 'auto', options, derivationCache));
   }
-
   async convertToCustom(folder: TFolder, currentSecret: string, newPassword: string, label: string): Promise<string> {
     return this.passwords.convertToCustom(folder, currentSecret, newPassword, label);
   }
@@ -700,32 +478,9 @@ export class FolderService {
   isInsideEncryptedFolder(file: TFile | TFolder): boolean {
     return this.registry.isInsideEncryptedFolder(file);
   }
-  /**
-   * Computes and attaches a missing metadata MAC after the secret has been
-   * proven valid (wrapped-key + testToken decrypt succeeded). Migrates
-   * legacy MAC-less metadata forward without locking out existing users.
-   */
-  private async migrateMissingMac(
-    metadata: FolderMetadata,
-    hmacKey: CryptoKey,
-    isRecovery: boolean,
-  ): Promise<FolderMetadata> {
-    const needsPasswordMac = !isRecovery && !metadata.mac;
-    const needsRecoveryMac = isRecovery && !metadata.recoveryMac;
-    if (!needsPasswordMac && !needsRecoveryMac) {
-      return metadata;
-    }
-    try {
-      const mac = await this.metadataManager.computeMetadataMacWithKey(metadata, hmacKey);
-      const migrated = isRecovery ? { ...metadata, recoveryMac: mac } : { ...metadata, mac };
-      this.debug('migrated missing metadata MAC', { isRecovery });
-      return migrated;
-    } catch (error: unknown) {
-      this.debug('MAC migration skipped', { error: String(error) });
-      return metadata;
-    }
+  runFolderOperation(...args: Parameters<FolderLifecycle['run']>) {
+    return this.lifecycle.run(...args);
   }
-
   async unlockFolder(
     folder: TFolder,
     secret: string,
@@ -733,97 +488,10 @@ export class FolderService {
     options?: FolderProcessingOptions,
     derivationCache?: KeyDerivationCache,
   ): Promise<boolean> {
-    const refused = (reason: string): false => {
-      this.debug(reason, { folder: folder.path });
-      this.telemetry?.trackEvent('folder_unlocked', {
-        via: isRecovery ? 'recovery' : 'password',
-        success: false,
-      });
-      return false;
-    };
-
-    let metadata;
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch (error: unknown) {
-      // Corrupt/unsupported metadata fails closed: refuse to unlock.
-      this.debug('unlock refused: unreadable metadata', { folder: folder.path, error: String(error) });
-      this.telemetry?.trackEvent('error', { area: 'metadata' });
-      return false;
-    }
-    if (!metadata) {
-      return refused('unlock refused: missing metadata');
-    }
-
-    await this.reconcileFolderState(folder);
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch (error: unknown) {
-      this.debug('unlock refused: unreadable metadata', { folder: folder.path, error: String(error) });
-      this.telemetry?.trackEvent('error', { area: 'metadata' });
-      return false;
-    }
-    if (!metadata) {
-      return refused('unlock refused: missing metadata');
-    }
-
-    const finish = this.session.beginTransition(folder);
-    try {
-      const lockedFiles = this.countLockedFiles(folder);
-      const expectedLockedFiles = metadata.expectedLockedFiles;
-      if (typeof expectedLockedFiles === 'number' && expectedLockedFiles > 0 && lockedFiles < expectedLockedFiles) {
-        throw new Error(
-          `Encrypted files are still syncing (${lockedFiles}/${expectedLockedFiles}). Please wait and try again.`,
-        );
-      }
-
-      metadata = await this.transitionMetadataState(folder, metadata, 'unlocking');
-
-      const { masterKey, hmacKey } = await this.passwords.getMasterKeyFromSecret(
-        metadata,
-        secret,
-        isRecovery,
-        derivationCache,
-      );
-
-      const decryptErrors = await this.decryptFolderContents(folder, masterKey, options);
-
-      const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
-      if (readmeFile) {
-        await this.fileService.deleteFile(readmeFile);
-      }
-
-      this.session.unlock(normalizePath(folder.path), masterKey);
-      this.recordActivityForPath(folder.path);
-      metadata = await this.migrateMissingMac(metadata, hmacKey, isRecovery);
-      // Partial failures leave restorable files behind as .locked; record
-      // them on the unlocked state instead of silently reporting success.
-      const partialError =
-        decryptErrors.length > 0
-          ? `Partial decrypt: ${decryptErrors.length} file(s) could not be restored and remain locked: ${decryptErrors
-              .map((e) => e.path)
-              .join(', ')}`
-          : undefined;
-      await this.transitionMetadataState(folder, metadata, 'unlocked', partialError);
-      this.debug('folder unlocked', { folder: folder.path, isRecovery });
-      this.telemetry?.trackEvent('folder_unlocked', {
-        via: isRecovery ? 'recovery' : 'password',
-        success: true,
-      });
-      return true;
-    } catch (error: unknown) {
-      await this.transitionMetadataState(folder, metadata, 'error', String(error));
-      this.debug('unlock error', { folder: folder.path, error });
-      this.telemetry?.trackEvent('folder_unlocked', {
-        via: isRecovery ? 'recovery' : 'password',
-        success: false,
-      });
-      return false;
-    } finally {
-      finish();
-    }
+    return completed(
+      await this.lifecycle.run(folder, secret, isRecovery ? 'recovery' : 'password', options, derivationCache),
+    );
   }
-
   async reprocessLockedFolder(
     folder: TFolder,
     secret: string,
@@ -831,122 +499,19 @@ export class FolderService {
     options?: FolderProcessingOptions,
     derivationCache?: KeyDerivationCache,
   ): Promise<boolean> {
-    if (!this.isEncryptedFolder(folder) || this.isUnlocked(folder)) {
-      return false;
-    }
-
-    let metadata;
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch (error: unknown) {
-      this.debug('reprocess refused: unreadable metadata', { folder: folder.path, error: String(error) });
-      return false;
-    }
-    if (!metadata) {
-      return false;
-    }
-
-    await this.reconcileFolderState(folder);
-    try {
-      metadata = await this.readMetadata(folder);
-    } catch (error: unknown) {
-      this.debug('reprocess refused: unreadable metadata', { folder: folder.path, error: String(error) });
-      return false;
-    }
-    if (!metadata) {
-      return false;
-    }
-
-    const plaintextFiles = this.getPlaintextFilesInLockedFolder(folder);
-    if (plaintextFiles.length === 0) {
-      return true;
-    }
-
-    if (this.isUnlocked(folder) || this.isTransitioning(folder)) return false;
-    const finish = this.session.beginTransition(folder, true);
-    try {
-      const { masterKey } = await this.passwords.getMasterKeyFromSecret(metadata, secret, isRecovery, derivationCache);
-      const results = await this.batchProcessor.processFilesWithLimits(
+    return completed(
+      await this.lifecycle.run(
         folder,
-        'encrypt',
-        plaintextFiles,
+        secret,
+        isRecovery ? 'reprocess-recovery' : 'reprocess',
         options,
-        async (file) => {
-          const currentFile = this.fileService.getFile(file.path);
-          if (!currentFile) {
-            return false;
-          }
-
-          return await this.encryptFile(currentFile, masterKey);
-        },
-      );
-
-      if (!this.fileService.exists(this.readme.getReadmePath(folder.path))) {
-        await this.fileService.writeBinary(
-          this.readme.getReadmePath(folder.path),
-          new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
-        );
-      }
-
-      await this.writeMetadata(folder.path, {
-        ...metadata,
-        expectedLockedFiles: this.countLockedFiles(folder),
-        state: 'locked',
-        lastTransitionAt: Date.now(),
-        lastError: undefined,
-      });
-
-      this.debug('locked folder reprocessed', { folder: folder.path, encryptedAny: results.some(Boolean) });
-      return true;
-    } catch (error: unknown) {
-      await this.transitionMetadataState(folder, metadata, 'error', String(error));
-      this.debug('locked folder reprocess error', { folder: folder.path, error });
-      return false;
-    } finally {
-      finish();
-    }
+        derivationCache,
+      ),
+    );
   }
-
   async lockFolder(folder: TFolder, options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
-    const folderKey = normalizePath(folder.path);
-    const key = this.session.keyForLock(folderKey);
-    if (!key) {
-      return;
-    }
-
-    let metadata = await this.readMetadata(folder);
-    if (!metadata) {
-      throw new Error('Cannot lock folder without metadata.');
-    }
-
-    const finish = this.session.beginTransition(folder);
-    try {
-      metadata = await this.transitionMetadataState(folder, metadata, 'locking');
-      const encryptedCount = await this.encryptFolderContents(folder, key, options);
-      metadata = {
-        ...metadata,
-        expectedLockedFiles: encryptedCount,
-      };
-      await this.fileService.writeBinary(
-        this.readme.getReadmePath(folder.path),
-        new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
-      );
-      this.session.forget(folderKey);
-      this.autoLockManager.removePath(folderKey);
-      await this.transitionMetadataState(folder, metadata, 'locked');
-      this.debug('folder locked', { folder: folder.path });
-      this.telemetry?.trackEvent('folder_locked', {
-        via,
-        file_count_bucket: bucketCount(encryptedCount),
-      });
-    } catch (error: unknown) {
-      await this.transitionMetadataState(folder, metadata, 'error', String(error));
-      throw error instanceof Error ? error : new Error(String(error));
-    } finally {
-      finish();
-    }
+    return this.lifecycle.lockFolder(folder, options, via);
   }
-
   async lockAllFolders(options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
     await this.lockTrackedFolders(undefined, options, via);
     this.session.clear();
@@ -982,40 +547,6 @@ export class FolderService {
   }
 
   async removeEncryption(folder: TFolder, password?: string, isRecovery = false): Promise<boolean> {
-    if (!this.isUnlocked(folder)) {
-      if (!password) {
-        throw new Error('Password is required to decrypt and remove encryption.');
-      }
-      const unlocked = await this.unlockFolder(folder, password, isRecovery);
-      if (!unlocked) {
-        return false;
-      }
-    }
-
-    const remainingLocked = this.countLockedFiles(folder);
-    if (remainingLocked > 0) {
-      throw new Error(
-        `Cannot remove encryption while ${remainingLocked} encrypted file(s) remain. Restore or repair them, then try again.`,
-      );
-    }
-
-    const metaFile = this.fileService.getFile(this.metadataManager.getMetaPath(folder.path));
-    if (metaFile) {
-      await this.fileService.deleteFile(metaFile);
-    }
-
-    const readmeFile = this.fileService.getFile(this.readme.getReadmePath(folder.path));
-    if (readmeFile) {
-      await this.fileService.deleteFile(readmeFile);
-    }
-
-    this.session.forget(normalizePath(folder.path));
-    this.autoLockManager.removePath(normalizePath(folder.path));
-    this.registry.encryptedFolders.delete(normalizePath(folder.path));
-    this.status.invalidate();
-    this.invalidateEncryptedParentCache();
-    this.telemetry?.trackEvent('encryption_removed', {});
-
-    return true;
+    return this.lifecycle.removeEncryption(folder, password, isRecovery);
   }
 }

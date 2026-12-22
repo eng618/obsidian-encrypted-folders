@@ -13,3 +13,5 @@ FolderSession owns non-extractable handles and transition listeners. FolderStatu
 EncryptedFileFormat handles the existing ENC! header and buffer layout. EncryptedFileProcessor stages and promotes writes, restores payloads and rolls back interrupted batches. BatchProcessor selects eligible files for both warning counts and encryption.
 
 MasterPasswordService handles master setup, verification and removal. MasterPasswordRotation stages metadata snapshots, restores failed rotations and clears committed previous wraps. FolderPasswordService selects credentials and handles conversions, custom passwords and labels. MetadataManager and EncryptionService retain the existing formats and cryptography.
+
+FolderLifecycle reserves a folder before processing and releases it in finally. Password and recovery unlock share the same restoration sequence. The facade preserves boolean methods and exposes typed outcomes to prompts so operational errors can be retried independently of credentials.
