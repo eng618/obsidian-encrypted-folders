@@ -23,6 +23,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
           app,
           folderService,
           getSettings: () => plugin.settings,
+          encryptPending: (folder) => plugin.reprocessCoordinator.encryptPending(folder),
           lockFolderWithProgress: (folder) => plugin.lockFolderWithProgress(folder),
         });
       }
@@ -41,6 +42,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
           app,
           folderService,
           getSettings: () => plugin.settings,
+          encryptPending: (folder) => plugin.reprocessCoordinator.encryptPending(folder),
           lockFolderWithProgress: (folder) => plugin.lockFolderWithProgress(folder),
         });
       }
@@ -50,6 +52,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
   plugin.registerEvent(
     app.vault.on('rename', (file: unknown, oldPath: string) => {
       folderService.invalidateEncryptedParentCache();
+      scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFolder) {
         folderService.updatePath(oldPath, file.path);
       }
@@ -64,10 +67,12 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
   plugin.registerEvent(
     app.vault.on('delete', (file: unknown) => {
       folderService.invalidateEncryptedParentCache();
+      scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFile || file instanceof TFolder) {
         folderService.recordActivityForItem(file.parent);
       }
       if (file instanceof TFolder) {
+        plugin.reprocessCoordinator.reset(file);
         folderService.removePath(file.path);
       }
       folderService.requestSyncFolders('delete', true);
@@ -77,6 +82,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
   plugin.registerEvent(
     app.vault.on('create', (file: unknown) => {
       folderService.invalidateEncryptedParentCache();
+      scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFolder || file instanceof TFile) {
         folderService.recordActivityForItem(file);
         plugin.reprocessCoordinator.queueForItem(file);
@@ -89,29 +95,17 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
   );
 
   plugin.registerEvent(
-    app.workspace.on('layout-change', () => {
-      scheduleExplorerIndicators(app, folderService);
-    }),
-  );
-
-  plugin.registerEvent(
     app.vault.on('modify', (file: unknown) => {
       // Note: no requestSyncFolders here — content edits cannot change the
       // encrypted-folder set, and batch encrypt/decrypt fires a modify per
       // file. Structural changes are covered by create/delete/rename.
       if (file instanceof TFile) {
-        if (file.parent instanceof TFolder) {
-          scheduleExplorerIndicators(app, folderService);
-        }
         folderService.recordActivityForItem(file);
-        plugin.reprocessCoordinator.queueForItem(file);
         if (file.parent instanceof TFolder) {
           void folderService.reconcileFolderState(file.parent);
         }
       } else if (file instanceof TFolder) {
-        scheduleExplorerIndicators(app, folderService);
         folderService.recordActivityForItem(file);
-        plugin.reprocessCoordinator.queueForItem(file);
       }
     }),
   );

@@ -65,6 +65,15 @@
   user-select: all;
 }
 
+.nav-folder-title.ef-folder-warning::after {
+  content: '⚠ ' attr(data-ef-warning);
+  color: var(--text-warning);
+  font-size: var(--font-smallest);
+  font-weight: var(--font-semibold);
+  margin-inline-start: 6px;
+  white-space: nowrap;
+}
+
 .nav-folder-title.ef-folder-locked::after {
   content: ' 🔒';
   font-size: 0.8em;

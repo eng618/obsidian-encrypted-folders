@@ -33,6 +33,7 @@ export interface MasterPasswordStore {
 }
 
 export interface FolderServiceDeps {
+  onStatusChanged?: () => void;
   metadataManager?: MetadataManager;
   autoLockManager?: AutoLockManager;
   batchProcessor?: BatchProcessor;
@@ -74,6 +75,8 @@ export class FolderService {
    * removed on lock, removeEncryption, updatePath/removePath, and lockAll.
    */
   private unlockedFolders: Map<string, CryptoKey> = new Map();
+  private readonly transitioning = new Set<string>();
+  private readonly transitionListeners = new Set<(folder: TFolder) => void>();
   private encryptedFolders: Set<string> = new Set();
   private syncDebounceTimer: number | null = null;
   private fullScanRequested = false;
@@ -93,6 +96,7 @@ export class FolderService {
    */
   private readonly MAX_PROCESSABLE_BYTES = 64 * 1024 * 1024;
 
+  private readonly onStatusChanged?: () => void;
   private metadataManager: MetadataManager;
   private autoLockManager: AutoLockManager;
   private batchProcessor: BatchProcessor;
@@ -105,6 +109,7 @@ export class FolderService {
     _app: App,
     deps: FolderServiceDeps = {},
   ) {
+    this.onStatusChanged = deps.onStatusChanged;
     this.metadataManager =
       deps.metadataManager ??
       new MetadataManager(this.encryptionService, this.fileService, (msg, data) => this.debug(msg, data));
@@ -220,9 +225,11 @@ export class FolderService {
   private buildReadmeContent(folder: TFolder): string {
     const folderName = this.getFolderDisplayName(folder);
     return `
-# 🔒 ${folderName} is encrypted
+# Encrypted files in ${folderName}
 
-This folder is currently encrypted and locked by the **Obsidian Encrypted Folders** plugin.
+**Obsidian Encrypted Folders** protects the contents of the \`.locked\` files in this folder.
+
+Files added while the folder is locked can still be readable without a password. If you see a warning, right-click or long-press this folder and choose the **Encrypt** action showing the number of unencrypted files.
 
 ### 🔑 How to unlock
 
@@ -351,9 +358,50 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     return this.batchProcessor.collectPlaintextFiles(folder);
   }
 
+  getFoldersWithPlaintext(): { path: string; count: number }[] {
+    const pending: { path: string; count: number }[] = [];
+    for (const path of this.encryptedFolders) {
+      const folder = this.fileService.getAbstractFileByPath(path);
+      if (!(folder instanceof TFolder) || this.isTransitioning(folder)) continue;
+      const count = this.getPlaintextFilesInLockedFolder(folder).length;
+      if (count) pending.push({ path, count });
+    }
+    return pending;
+  }
+
+  onFolderTransition(listener: (folder: TFolder) => void): () => void {
+    this.transitionListeners.add(listener);
+    return () => this.transitionListeners.delete(listener);
+  }
+
+  isTransitioning(folder: TFolder): boolean {
+    return this.transitioning.has(this.toFolderKey(folder.path));
+  }
+
+  private beginTransition(folder: TFolder, reprocessing = false): () => void {
+    const key = this.toFolderKey(folder.path);
+    if (this.transitioning.has(key)) {
+      throw new Error('A folder operation is already in progress.');
+    }
+    this.transitioning.add(key);
+    try {
+      // Reprocessing owns the active password dialog until its submission finishes.
+      if (!reprocessing) {
+        for (const listener of this.transitionListeners) listener(folder);
+      }
+    } catch (error) {
+      this.transitioning.delete(key);
+      throw error;
+    }
+    return () => {
+      this.transitioning.delete(key);
+      this.onStatusChanged?.();
+    };
+  }
+
   findLockedEncryptedParentWithPlaintext(item: TFile | TFolder): TFolder | null {
     const folder = item instanceof TFolder && this.isEncryptedFolder(item) ? item : this.getEncryptedParent(item);
-    if (!folder || this.isUnlocked(folder)) {
+    if (!folder || this.isUnlocked(folder) || this.isTransitioning(folder)) {
       return null;
     }
 
@@ -361,6 +409,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
   }
 
   async reconcileFolderState(folder: TFolder): Promise<void> {
+    if (this.isTransitioning(folder)) return;
     let metadata;
     try {
       metadata = await this.readMetadata(folder);
@@ -371,7 +420,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       this.debug('reconcile skipped: unreadable metadata', { folder: folder.path, error: String(error) });
       return;
     }
-    if (!metadata) {
+    if (!metadata || this.isTransitioning(folder)) {
       return;
     }
 
@@ -484,28 +533,33 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     metadata.mac = await this.metadataManager.computeMetadataMacWithKey(metadata, hmacKey);
     metadata.recoveryMac = await this.metadataManager.computeMetadataMacWithKey(metadata, recoveryHmacKey);
 
-    await this.writeMetadata(folder.path, metadata);
+    const finish = this.beginTransition(folder);
+    try {
+      await this.writeMetadata(folder.path, metadata);
 
-    if (lockImmediately) {
-      try {
-        const encryptedCount = await this.encryptFolderContents(folder, masterKey, options);
-        metadata = {
-          ...metadata,
-          expectedLockedFiles: encryptedCount,
-        };
-        await this.fileService.writeBinary(
-          this.getReadmePath(folder.path),
-          new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
-        );
-        metadata = await this.transitionMetadataState(folder, metadata, 'locked');
-      } catch (error: unknown) {
-        await this.transitionMetadataState(folder, metadata, 'error', String(error));
-        throw error instanceof Error ? error : new Error(String(error));
+      if (lockImmediately) {
+        try {
+          const encryptedCount = await this.encryptFolderContents(folder, masterKey, options);
+          metadata = {
+            ...metadata,
+            expectedLockedFiles: encryptedCount,
+          };
+          await this.fileService.writeBinary(
+            this.getReadmePath(folder.path),
+            new TextEncoder().encode(this.buildReadmeContent(folder)).buffer,
+          );
+          metadata = await this.transitionMetadataState(folder, metadata, 'locked');
+        } catch (error: unknown) {
+          await this.transitionMetadataState(folder, metadata, 'error', String(error));
+          throw error instanceof Error ? error : new Error(String(error));
+        }
+      } else {
+        this.unlockedFolders.set(this.toFolderKey(folder.path), masterKey);
+        this.recordActivityForPath(folder.path);
+        metadata = await this.transitionMetadataState(folder, metadata, 'unlocked');
       }
-    } else {
-      this.unlockedFolders.set(this.toFolderKey(folder.path), masterKey);
-      this.recordActivityForPath(folder.path);
-      metadata = await this.transitionMetadataState(folder, metadata, 'unlocked');
+    } finally {
+      finish();
     }
 
     this.encryptedFolders.add(this.toFolderKey(folder.path));
@@ -1159,6 +1213,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     if (!record) {
       return false;
     }
+    const finish = this.beginTransition(folder);
     try {
       const salt = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.recoverySalt));
       const { encryptionKey } = derivationCache
@@ -1197,6 +1252,8 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     } catch (error: unknown) {
       this.debug('master recovery auto-detect failed', { folder: folder.path, error: String(error) });
       return false;
+    } finally {
+      finish();
     }
   }
 
@@ -1645,6 +1702,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
 
     await this.clearCommittedPreviousWraps();
 
+    this.onStatusChanged?.();
     this.debug('syncFolders complete', { discovered: this.encryptedFolders.size });
   }
 
@@ -1833,6 +1891,7 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       return refused('unlock refused: missing metadata');
     }
 
+    const finish = this.beginTransition(folder);
     try {
       const lockedFiles = this.countLockedFiles(folder);
       const expectedLockedFiles = metadata.expectedLockedFiles;
@@ -1879,6 +1938,8 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
         success: false,
       });
       return false;
+    } finally {
+      finish();
     }
   }
 
@@ -1920,6 +1981,8 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       return true;
     }
 
+    if (this.isUnlocked(folder) || this.isTransitioning(folder)) return false;
+    const finish = this.beginTransition(folder, true);
     try {
       const { masterKey } = await this.getMasterKeyFromSecret(metadata, secret, isRecovery, derivationCache);
       const results = await this.batchProcessor.processFilesWithLimits(
@@ -1958,6 +2021,8 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       await this.transitionMetadataState(folder, metadata, 'error', String(error));
       this.debug('locked folder reprocess error', { folder: folder.path, error });
       return false;
+    } finally {
+      finish();
     }
   }
 
@@ -1973,9 +2038,9 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
       throw new Error('Cannot lock folder without metadata.');
     }
 
-    metadata = await this.transitionMetadataState(folder, metadata, 'locking');
-
+    const finish = this.beginTransition(folder);
     try {
+      metadata = await this.transitionMetadataState(folder, metadata, 'locking');
       const encryptedCount = await this.encryptFolderContents(folder, key, options);
       metadata = {
         ...metadata,
@@ -1996,6 +2061,8 @@ This folder is currently encrypted and locked by the **Obsidian Encrypted Folder
     } catch (error: unknown) {
       await this.transitionMetadataState(folder, metadata, 'error', String(error));
       throw error instanceof Error ? error : new Error(String(error));
+    } finally {
+      finish();
     }
   }
 

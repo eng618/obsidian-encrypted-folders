@@ -15,6 +15,7 @@ export interface FolderMenuDeps {
   app: App;
   folderService: FolderService;
   getSettings: () => EncryptedFoldersSettings;
+  encryptPending: (folder: TFolder) => void;
   lockFolderWithProgress: (folder: TFolder) => Promise<void>;
 }
 
@@ -59,7 +60,11 @@ export function registerFolderMenu(menu: Menu, folder: TFolder, deps: FolderMenu
                     kind: 'master',
                     masterRecoveryKey,
                   }));
-              showNotice('Folder encrypted with your master password. Your master recovery key covers it.');
+              showNotice(
+                lockImmediately
+                  ? 'Folder set up with your master password. Your master recovery key covers it.'
+                  : 'Folder set up with your master password. Files remain readable until you lock it.',
+              );
               return true;
             }
             const recoveryKey = lockImmediately
@@ -76,9 +81,13 @@ export function registerFolderMenu(menu: Menu, folder: TFolder, deps: FolderMenu
             new RecoveryKeyModal(deps.app, recoveryKey).open();
 
             if (lockImmediately) {
-              showNotice('Folder encrypted and locked.');
+              showNotice(
+                folderService.getPlaintextFilesInLockedFolder(folder).length
+                  ? 'Some files remain unencrypted. Use the folder menu to encrypt them.'
+                  : 'Folder encrypted and locked.',
+              );
             } else {
-              showNotice('Folder initialized. Ready for encryption.');
+              showNotice('Folder set up. Files remain readable until you lock it.');
             }
             return true;
           },
@@ -111,6 +120,17 @@ function registerEncryptedMenu(menu: Menu, folder: TFolder, deps: FolderMenuDeps
         });
     });
   } else {
+    const count = folderService.isTransitioning(folder)
+      ? 0
+      : folderService.getPlaintextFilesInLockedFolder(folder).length;
+    if (count) {
+      menu.addItem((item) =>
+        item
+          .setTitle(`Encrypt ${count} unencrypted ${count === 1 ? 'file' : 'files'}…`)
+          .setIcon('shield-alert')
+          .onClick(() => deps.encryptPending(folder)),
+      );
+    }
     menu.addItem((item) => {
       item
         .setTitle('Unlock folder')

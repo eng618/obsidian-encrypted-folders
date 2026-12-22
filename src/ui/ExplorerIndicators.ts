@@ -3,49 +3,80 @@ import { TFolder } from 'obsidian';
 
 import type { FolderService } from '../services/FolderService';
 
-export function getIndicatorClass(isEncrypted: boolean, isUnlocked: boolean): string | null {
+export function getIndicatorClass(isEncrypted: boolean, isUnlocked: boolean, count = 0): string | null {
   if (!isEncrypted) {
     return null;
   }
-  return isUnlocked ? 'ef-folder-unlocked' : 'ef-folder-locked';
+  if (isUnlocked) return 'ef-folder-unlocked';
+  return count ? 'ef-folder-warning' : 'ef-folder-locked';
 }
 
 export function updateExplorerIndicators(app: App, folderService: FolderService): void {
-  const explorer = app.workspace.getLeavesOfType('file-explorer').first();
-  if (!explorer) {
-    return;
-  }
-
-  const container = explorer.view.containerEl.querySelector('.nav-folder-container');
-  if (!container) {
-    return;
-  }
-
-  const folderElements = container.querySelectorAll('.nav-folder-title');
-  folderElements.forEach((el) => {
-    const folderPath = el.querySelector('.nav-folder-title-title')?.textContent;
-    if (!folderPath) {
-      return;
-    }
-
-    const folder = app.vault.getAbstractFileByPath(folderPath);
-    if (!(folder instanceof TFolder)) {
-      return;
-    }
-
-    const indicatorClass = getIndicatorClass(folderService.isEncryptedFolder(folder), folderService.isUnlocked(folder));
-
-    // Avoid touching the DOM when the indicator is already correct —
-    // classList writes during batch operations invalidate layout.
-    if (indicatorClass) {
-      if (!el.classList.contains(indicatorClass)) {
-        el.classList.remove('ef-folder-locked', 'ef-folder-unlocked');
-        el.classList.add(indicatorClass);
+  const counts = new Map<TFolder, number>();
+  for (const leaf of app.workspace.getLeavesOfType('file-explorer')) {
+    const titles = leaf.view.containerEl.querySelectorAll<HTMLElement>('.nav-folder-title');
+    for (const el of titles) {
+      const path =
+        el.dataset.path ?? el.querySelector('.nav-folder-title-content, .nav-folder-title-title')?.textContent;
+      const folder = path ? app.vault.getAbstractFileByPath(path) : null;
+      let indicator: string | null = null;
+      let count = 0;
+      if (
+        folder instanceof TFolder &&
+        folderService.isEncryptedFolder(folder) &&
+        !folderService.isTransitioning(folder)
+      ) {
+        const unlocked = folderService.isUnlocked(folder);
+        if (!unlocked) {
+          count = counts.get(folder) ?? folderService.getPlaintextFilesInLockedFolder(folder).length;
+          counts.set(folder, count);
+        }
+        indicator = getIndicatorClass(true, unlocked, count);
       }
-    } else if (el.classList.contains('ef-folder-locked') || el.classList.contains('ef-folder-unlocked')) {
-      el.classList.remove('ef-folder-locked', 'ef-folder-unlocked');
+
+      for (const name of ['ef-folder-locked', 'ef-folder-unlocked', 'ef-folder-warning']) {
+        if (el.classList.contains(name) !== (indicator === name)) el.classList.toggle(name, indicator === name);
+      }
+      if (count) {
+        el.dataset.efWarning = `${count} unencrypted ${count === 1 ? 'file' : 'files'}`;
+        el.setAttribute('aria-description', el.dataset.efWarning);
+      } else if (el.dataset.efWarning) {
+        if (el.getAttribute('aria-description') === el.dataset.efWarning) el.removeAttribute('aria-description');
+        delete el.dataset.efWarning;
+      }
     }
+  }
+}
+
+// Obsidian can mount nested folder rows after the initial vault scan.
+export function observeExplorer(app: App, folderService: FolderService): () => void {
+  const refresh = () => scheduleExplorerIndicators(app, folderService);
+  const observer = new MutationObserver((changes) => {
+    if (
+      changes.some(
+        (change) =>
+          change.type === 'attributes' ||
+          Array.from(change.addedNodes).some(
+            (node) =>
+              node instanceof Element && (node.matches('.nav-folder-title') || node.querySelector('.nav-folder-title')),
+          ),
+      )
+    )
+      refresh();
   });
+  const attach = () => {
+    observer.disconnect();
+    for (const leaf of app.workspace.getLeavesOfType('file-explorer')) {
+      observer.observe(leaf.view.containerEl, { childList: true, subtree: true, attributeFilter: ['data-path'] });
+    }
+    refresh();
+  };
+  const event = app.workspace.on('layout-change', attach);
+  attach();
+  return () => {
+    observer.disconnect();
+    app.workspace.offref(event);
+  };
 }
 
 let updateScheduled = false;

@@ -9,7 +9,7 @@ import type { FolderProcessingOptions } from './src/services/FolderService';
 import { FolderService } from './src/services/FolderService';
 import { LockedFolderReprocessCoordinator } from './src/services/LockedFolderReprocessCoordinator';
 import { TelemetryService, telemetryDevice, telemetryOs } from './src/services/TelemetryService';
-import { updateExplorerIndicators } from './src/ui/ExplorerIndicators';
+import { observeExplorer, scheduleExplorerIndicators, updateExplorerIndicators } from './src/ui/ExplorerIndicators';
 import { IdleLockController } from './src/ui/IdleLockController';
 import { runWithProcessingModal } from './src/ui/ProcessingRunner';
 import { EncryptedFoldersSettingTab } from './src/ui/SettingsTab';
@@ -60,6 +60,7 @@ export default class EncryptedFoldersPlugin extends Plugin {
       await this.app.fileManager.trashFile(file);
     });
     this.folderService = new FolderService(this.encryptionService, this.fileService, this.app, {
+      onStatusChanged: () => scheduleExplorerIndicators(this.app, this.folderService),
       telemetry: this.telemetryService,
       masterPasswordStore: {
         load: () => this.settings.masterPassword ?? null,
@@ -75,6 +76,7 @@ export default class EncryptedFoldersPlugin extends Plugin {
       lockOnBackground: this.settings.autoLockOnBackground,
     });
     await this.folderService.syncFolders();
+    this.app.workspace.onLayoutReady(() => this.register(observeExplorer(this.app, this.folderService)));
 
     this.reprocessCoordinator = new LockedFolderReprocessCoordinator(
       this.app,
@@ -114,7 +116,12 @@ export default class EncryptedFoldersPlugin extends Plugin {
     await runWithProcessingModal(this.app, 'Locking folder', (options) =>
       this.folderService.lockFolder(folder, options),
     );
-    showNotice('Folder locked.');
+    const count = this.folderService.getPlaintextFilesInLockedFolder(folder).length;
+    showNotice(
+      count
+        ? `Warning — ${count} unencrypted ${count === 1 ? 'file remains' : 'files remain'} in “${folder.path}”.`
+        : 'Folder locked.',
+    );
   }
 
   async lockFolderWithProgress(

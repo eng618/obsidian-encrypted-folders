@@ -12,6 +12,8 @@ export type PasswordSubmitHandler = (
 ) => Promise<boolean>;
 
 export interface PasswordModalOptions {
+  submitLabel?: string;
+  dismissLabel?: string;
   /** Explicit badge, e.g. "Master password" or 'Custom password — "Banking docs"'. */
   badge?: string;
   /** Helper line under the badge explaining which secret is expected. */
@@ -137,9 +139,14 @@ export class PasswordModal extends Modal {
         });
     }
 
-    new Setting(contentEl).addButton((btn) =>
+    const actions = new Setting(contentEl);
+    const dismissLabel = this.modalOptions.dismissLabel;
+    if (dismissLabel) {
+      actions.addButton((btn) => btn.setButtonText(dismissLabel).onClick(() => this.close()));
+    }
+    actions.addButton((btn) =>
       btn
-        .setButtonText('Submit')
+        .setButtonText(this.modalOptions.submitLabel ?? 'Submit')
         .setCta()
         .onClick(async () => {
           await this.submit(errorEl);
@@ -147,7 +154,7 @@ export class PasswordModal extends Modal {
     );
 
     contentEl.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
         void this.submit(errorEl);
       }
     });

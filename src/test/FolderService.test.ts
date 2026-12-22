@@ -91,7 +91,8 @@ describe('FolderService Integration', () => {
     const readmeFile = requireTFile('secret/README_ENCRYPTED.md');
     expect(readmeFile).toBeDefined();
     const readmeContent = new TextDecoder().decode(await app.vault.readBinary(readmeFile));
-    expect(readmeContent).toContain('# 🔒 secret is encrypted');
+    expect(readmeContent).toContain('# Encrypted files in secret');
+    expect(readmeContent).toContain('readable without a password');
     expect(readmeContent).toContain('Mobile: Long-press this folder in the file explorer');
 
     // Folder should not be unlocked since we locked immediately

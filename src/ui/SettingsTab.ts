@@ -72,13 +72,13 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
         render: (setting: Setting) => {
           const summaries = this.cachedFolderSummaries;
           if (summaries.length === 0) {
-            setting.setDesc('No encrypted folders yet.');
+            setting.setDesc('Refresh the folder list to check password assignments.');
             return;
           }
           const lines = summaries.map((s) =>
             s.kind === 'master'
               ? `🔑 ${s.path} — Master password`
-              : `🔒 ${s.path} — ${describePasswordKind(s.kind, s.label)}`,
+              : `🔑 ${s.path} — ${describePasswordKind(s.kind, s.label)}`,
           );
           setting.setDesc(lines.join('\n'));
         },
@@ -102,11 +102,14 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
         desc: 'Any folders unlocked in this session will be listed here.',
         render: (setting: Setting) => {
           const unlocked = this.plugin.folderService.getUnlockedFolderPaths();
-          if (unlocked.length === 0) {
-            setting.setDesc('No folders are currently unlocked.');
-          } else {
-            setting.setDesc(`Unlocked: ${unlocked.join(', ')}`);
+          const pending = this.plugin.folderService.getFoldersWithPlaintext();
+          const lines = unlocked.length ? [`Unlocked: ${unlocked.join(', ')}`] : [];
+          for (const { path, count } of pending) {
+            lines.push(`⚠ ${path} — ${count} unencrypted ${count === 1 ? 'file' : 'files'}`);
           }
+          if (pending.length)
+            lines.push('Right-click or long-press each flagged folder to encrypt the remaining files.');
+          setting.setDesc(lines.join('\n') || 'No folders are currently unlocked.');
         },
       },
       {
@@ -222,7 +225,12 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
 
   private async lockAllFolders(): Promise<void> {
     await this.plugin.lockAllFoldersWithProgress();
-    showNotice('All folders locked.');
+    const remaining = this.plugin.folderService.getFoldersWithPlaintext().reduce((sum, item) => sum + item.count, 0);
+    showNotice(
+      remaining
+        ? `Warning — ${remaining} unencrypted ${remaining === 1 ? 'file remains' : 'files remain'}. Use the flagged folder menu to encrypt them.`
+        : 'All unlocked folders have been locked.',
+    );
   }
 
   private async runEncryptedFolderScan(): Promise<void> {
