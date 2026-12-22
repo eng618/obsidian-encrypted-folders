@@ -37,11 +37,11 @@
     "jsdom": "^31.3.0",
     "lint-staged": "^17.7.0",
     "obsidian": "^1.16.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "tslib": "^2.9.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "lint-staged": {
