@@ -194,7 +194,7 @@ type SettingButtonMock = {
   setWarning: () => SettingButtonMock;
   setDestructive: () => SettingButtonMock;
   setTooltip: () => SettingButtonMock;
-  setDisabled: () => SettingButtonMock;
+  setDisabled: (value: boolean) => SettingButtonMock;
   onClick: (handler: () => void) => SettingButtonMock;
 };
 
@@ -222,7 +222,10 @@ export class Setting {
       setWarning: vi.fn<() => SettingButtonMock>(() => mockBtn),
       setDestructive: vi.fn<() => SettingButtonMock>(() => mockBtn),
       setTooltip: vi.fn<() => SettingButtonMock>(() => mockBtn),
-      setDisabled: vi.fn<() => SettingButtonMock>(() => mockBtn),
+      setDisabled: (value: boolean) => {
+        btnEl.disabled = value;
+        return mockBtn;
+      },
       onClick: vi.fn<(handler: () => void) => SettingButtonMock>((handler: () => void) => {
         btnEl.addEventListener('click', handler);
         return mockBtn;
@@ -239,10 +242,15 @@ export class Setting {
     return this;
   }
   addText(cb: (t: Record<string, unknown>) => void) {
+    const inputEl = document.createElement('input');
+    this.containerEl.appendChild(inputEl);
     cb({
       setPlaceholder: vi.fn<(...args: unknown[]) => unknown>().mockReturnThis(),
-      onChange: vi.fn<(...args: unknown[]) => unknown>().mockReturnThis(),
-      inputEl: { type: '', focus: vi.fn<() => void>() },
+      onChange(handler: (value: string) => void) {
+        inputEl.addEventListener('input', () => handler(inputEl.value));
+        return this;
+      },
+      inputEl,
     });
     return this;
   }

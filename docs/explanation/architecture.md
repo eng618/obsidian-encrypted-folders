@@ -15,3 +15,5 @@ EncryptedFileFormat handles the existing ENC! header and buffer layout. Encrypte
 MasterPasswordService handles master setup, verification and removal. MasterPasswordRotation stages metadata snapshots, restores failed rotations and clears committed previous wraps. FolderPasswordService selects credentials and handles conversions, custom passwords and labels. MetadataManager and EncryptionService retain the existing formats and cryptography.
 
 FolderLifecycle reserves a folder before processing and releases it in finally. Password and recovery unlock share the same restoration sequence. The facade preserves boolean methods and exposes typed outcomes to prompts so operational errors can be retried independently of credentials.
+
+PasswordPromptSession owns prompt construction and disposal. Its credential session exposes submission and disposal only. PasswordModal serializes verification and retry delays across keyboard and button input. Folder and password menu actions live in separate modules, as do the settings definitions.

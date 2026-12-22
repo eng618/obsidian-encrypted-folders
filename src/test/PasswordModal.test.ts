@@ -3,6 +3,15 @@ import type { Mock } from 'vitest';
 
 import { PasswordModal } from '../ui/PasswordModal';
 
+function enter(modal: PasswordModal, index: number, value: string) {
+  const input = modal.contentEl.querySelectorAll('input')[index];
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+async function click(modal: PasswordModal) {
+  modal.contentEl.querySelector('button')!.click();
+  await Promise.resolve();
+}
 describe('PasswordModal Brute-Force Protection', () => {
   let app: App;
   let mockSubmit: Mock<(password: string, lockImmediately?: boolean) => Promise<boolean>>;
@@ -19,8 +28,7 @@ describe('PasswordModal Brute-Force Protection', () => {
 
     modal.onOpen();
 
-    const errorEl = modal.contentEl.querySelector('.password-error')!;
-    await (modal as any).submit(errorEl);
+    await click(modal);
 
     expect(closeSpy).toHaveBeenCalled();
     expect(mockSubmit).toHaveBeenCalled();
@@ -33,11 +41,11 @@ describe('PasswordModal Brute-Force Protection', () => {
     const errorEl = modal.contentEl.querySelector('.password-error')!;
 
     // Attempt 1
-    await (modal as any).submit(errorEl);
+    await click(modal);
     expect(errorEl.textContent).toContain('2 attempts remaining');
 
     // Attempt 2
-    await (modal as any).submit(errorEl);
+    await click(modal);
     expect(errorEl.textContent).toContain('1 attempts remaining');
   });
 
@@ -49,10 +57,10 @@ describe('PasswordModal Brute-Force Protection', () => {
     const errorEl = modal.contentEl.querySelector('.password-error')!;
 
     // Attempt 1: does not hit maxAttempts (1 < 2)
-    await (modal as any).submit(errorEl);
+    await click(modal);
 
     // Attempt 2: hits maxAttempts (2 >= 2), will trigger setTimeout
-    const submitPromise = (modal as any).submit(errorEl);
+    const submitPromise = click(modal);
 
     // Flush microtasks to allow the async onSubmit to resolve
     await Promise.resolve();
@@ -71,7 +79,7 @@ describe('PasswordModal Brute-Force Protection', () => {
     modal.onOpen();
     const errorEl = modal.contentEl.querySelector('.password-error')!;
 
-    await (modal as any).submit(errorEl);
+    await click(modal);
     expect(errorEl.textContent).toContain('An error occurred: API Error');
   });
 
@@ -81,8 +89,8 @@ describe('PasswordModal Brute-Force Protection', () => {
     modal.onOpen();
     const errorEl = modal.contentEl.querySelector('.password-error')!;
 
-    (modal as any).password = 'short';
-    await (modal as any).submit(errorEl);
+    enter(modal, 0, 'short');
+    await click(modal);
 
     expect(errorEl.textContent).toContain('Password must be at least 8 characters');
     expect(mockSubmit).not.toHaveBeenCalled();
@@ -104,15 +112,15 @@ describe('PasswordModal Brute-Force Protection', () => {
     modal.onOpen();
     const errorEl = modal.contentEl.querySelector('.password-error')!;
 
-    (modal as any).password = 'long-enough-password';
-    (modal as any).label = '   ';
-    await (modal as any).submit(errorEl);
+    enter(modal, 0, 'long-enough-password');
+    enter(modal, 1, '   ');
+    await click(modal);
 
     expect(errorEl.textContent).toContain('title is required');
     expect(mockSubmit).not.toHaveBeenCalled();
 
-    (modal as any).label = 'Banking docs';
-    await (modal as any).submit(errorEl);
+    enter(modal, 1, 'Banking docs');
+    await click(modal);
     expect(mockSubmit).toHaveBeenCalledWith('long-enough-password', false, 'Banking docs', undefined);
   });
 
@@ -123,10 +131,9 @@ describe('PasswordModal Brute-Force Protection', () => {
       labelField: 'required',
     });
     modal.onOpen();
-    const errorEl = modal.contentEl.querySelector('.password-error')!;
 
-    (modal as any).password = 'master-pass-123';
-    await (modal as any).submit(errorEl);
+    enter(modal, 0, 'master-pass-123');
+    await click(modal);
     expect(mockSubmit).toHaveBeenCalledWith('master-pass-123', false, undefined, 'master');
   });
 
@@ -138,11 +145,39 @@ describe('PasswordModal Brute-Force Protection', () => {
     });
     modal.onOpen();
     expect(modal.contentEl.textContent).toContain('No master password set');
-    const errorEl = modal.contentEl.querySelector('.password-error')!;
 
-    (modal as any).password = 'custom-pass-123';
-    (modal as any).label = 'Personal';
-    await (modal as any).submit(errorEl);
+    enter(modal, 0, 'custom-pass-123');
+    enter(modal, 1, 'Personal');
+    await click(modal);
     expect(mockSubmit).toHaveBeenCalledWith('custom-pass-123', false, 'Personal', 'custom');
   });
+});
+
+test('Enter and clicks share one submission during verification and backoff', async () => {
+  vi.useFakeTimers();
+  try {
+    const submit = vi.fn<() => Promise<boolean>>(async () => false);
+    const dispose = vi.fn<() => void>();
+    const modal = new PasswordModal(new App(), 'Unlock', submit, false, 1, { onDispose: dispose });
+    modal.open();
+    enter(modal, 0, 'wrong');
+    const key = (value: string) => modal.contentEl.dispatchEvent(new KeyboardEvent('keydown', { key: value }));
+    key('Enter');
+    key('Enter');
+    await click(modal);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(modal.contentEl.querySelector('button')!.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1999);
+    key('Enter');
+    expect(submit).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await click(modal);
+    expect(submit).toHaveBeenCalledTimes(2);
+    key('Escape');
+    modal.close();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

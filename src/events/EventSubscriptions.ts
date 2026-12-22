@@ -3,7 +3,7 @@ import { TFile, TFolder } from 'obsidian';
 
 import type EncryptedFoldersPlugin from '../../main';
 import { scheduleExplorerIndicators } from '../ui/ExplorerIndicators';
-import { registerFolderMenu } from '../ui/FolderMenuHandler';
+import { registerFolderMenu } from '../ui/menus/FolderMenuHandler';
 
 export interface EventSubscriptionContext {
   plugin: EncryptedFoldersPlugin;

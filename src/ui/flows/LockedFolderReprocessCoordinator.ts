@@ -1,9 +1,9 @@
 import type { App, TFile, TFolder } from 'obsidian';
 
 import type { FolderService } from '../../services/FolderService';
-import { PasswordModal } from '../PasswordModal';
-import { runWithProcessingModal } from '../ProcessingRunner';
+import type { PasswordModal } from '../PasswordModal';
 import { showNotice } from '../UIUtils';
+import { PasswordPromptSession } from './PasswordPromptSession';
 
 export class LockedFolderReprocessCoordinator {
   private readonly delayMs = 500;
@@ -72,54 +72,41 @@ export class LockedFolderReprocessCoordinator {
     const count = files.length;
     const subject = count === 1 ? '1 file is' : `${count} files are`;
 
-    const derivationCache = this.folderService.createDerivationCache();
     let completed = false;
-    const modal = new PasswordModal(
-      this.app,
+    const session = new PasswordPromptSession(this.folderService, this.app, folder, 'reprocess');
+    const modal: PasswordModal = session.create(
       `${subject} unencrypted`,
-      async (password) => {
-        if (this.prompts.get(folder) !== modal || !this.pendingFiles(folder).length) {
-          completed = true;
-          return true;
-        }
-        const success = await runWithProcessingModal(this.app, 'Encrypting new files', (options) =>
-          this.folderService.reprocessLockedFolder(folder, password, false, options, derivationCache),
-        );
-        if (this.prompts.get(folder) !== modal) return true;
-        if (success) {
-          completed = true;
-          this.dismissed.delete(folder);
-          if (!this.pendingFiles(folder).length) showNotice('Files encrypted. Folder remains locked.');
-        } else if (!this.pendingFiles(folder).length) {
-          completed = true;
-          return true;
-        } else {
-          showNotice('Could not encrypt new files. Check the password and try again.');
-        }
-        return success;
-      },
-      false,
       this.getMaxPasswordAttempts(),
       {
         helperText: `Anyone with access to “${folder.path}” can read ${count === 1 ? 'this file' : 'these files'} without a password. Dismissing this prompt leaves ${count === 1 ? 'it' : 'them'} unencrypted. Existing encrypted files stay protected.`,
         dismissLabel: 'Leave unencrypted',
         submitLabel: count === 1 ? 'Encrypt file' : 'Encrypt files',
+        onDispose: () => {
+          if (this.prompts.get(folder) !== modal) return;
+          this.prompts.delete(folder);
+          if (!completed) {
+            const dismissed = this.dismissed.get(folder) ?? new WeakSet<TFile>();
+            for (const file of files) dismissed.add(file);
+            this.dismissed.set(folder, dismissed);
+          }
+          // An unrelated file may have arrived while the dialog was open.
+          if (this.pendingFiles(folder).length) this.queueForItem(folder);
+        },
+      },
+      () => {
+        if (this.prompts.get(folder) !== modal || !this.pendingFiles(folder).length) {
+          completed = true;
+          return false;
+        }
+        return true;
+      },
+      () => {
+        if (this.prompts.get(folder) !== modal) return;
+        completed = true;
+        this.dismissed.delete(folder);
+        if (!this.pendingFiles(folder).length) showNotice('Files encrypted. Folder remains locked.');
       },
     );
-    const onClose = modal.onClose.bind(modal) as () => void;
-    modal.onClose = () => {
-      derivationCache.clear();
-      onClose();
-      if (this.prompts.get(folder) !== modal) return;
-      this.prompts.delete(folder);
-      if (!completed) {
-        const dismissed = this.dismissed.get(folder) ?? new WeakSet<TFile>();
-        for (const file of files) dismissed.add(file);
-        this.dismissed.set(folder, dismissed);
-      }
-      // An unrelated file may have arrived while the dialog was open.
-      if (this.pendingFiles(folder).length) this.queueForItem(folder);
-    };
     this.prompts.set(folder, modal);
     modal.open();
   }

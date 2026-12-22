@@ -9,10 +9,11 @@ import type { FolderProcessingOptions } from './src/services/FolderService';
 import { FolderService } from './src/services/FolderService';
 import { TelemetryService, telemetryDevice, telemetryOs } from './src/services/TelemetryService';
 import { observeExplorer, scheduleExplorerIndicators, updateExplorerIndicators } from './src/ui/ExplorerIndicators';
+import { lockWithNotice } from './src/ui/flows/FolderOperations';
 import { LockedFolderReprocessCoordinator } from './src/ui/flows/LockedFolderReprocessCoordinator';
 import { IdleLockController } from './src/ui/IdleLockController';
 import { runWithProcessingModal } from './src/ui/ProcessingRunner';
-import { EncryptedFoldersSettingTab } from './src/ui/SettingsTab';
+import { EncryptedFoldersSettingTab } from './src/ui/settings/SettingsTab';
 import { showNotice } from './src/ui/UIUtils';
 
 export type { EncryptedFoldersSettings };
@@ -65,8 +66,8 @@ export default class EncryptedFoldersPlugin extends Plugin {
       masterPasswordStore: {
         load: () => this.settings.masterPassword ?? null,
         save: async (record) => {
+          await this.saveData({ ...this.settings, masterPassword: record });
           this.settings.masterPassword = record;
-          await this.saveData(this.settings);
         },
       },
     });
@@ -113,15 +114,7 @@ export default class EncryptedFoldersPlugin extends Plugin {
   }
 
   async runLockFolder(folder: Parameters<FolderService['lockFolder']>[0]): Promise<void> {
-    await runWithProcessingModal(this.app, 'Locking folder', (options) =>
-      this.folderService.lockFolder(folder, options),
-    );
-    const count = this.folderService.getFolderStatus(folder).count;
-    showNotice(
-      count
-        ? `Warning — ${count} unencrypted ${count === 1 ? 'file remains' : 'files remain'} in “${folder.path}”.`
-        : 'Folder locked.',
-    );
+    await lockWithNotice(this.app, this.folderService, folder);
   }
 
   async lockFolderWithProgress(

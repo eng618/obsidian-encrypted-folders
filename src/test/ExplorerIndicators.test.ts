@@ -7,9 +7,9 @@ import { FileService } from '../services/FileService';
 import { FolderService } from '../services/FolderService';
 import { updateExplorerIndicators } from '../ui/ExplorerIndicators';
 import { LockedFolderReprocessCoordinator } from '../ui/flows/LockedFolderReprocessCoordinator';
-import { registerFolderMenu } from '../ui/FolderMenuHandler';
+import { registerFolderMenu } from '../ui/menus/FolderMenuHandler';
 import { PasswordModal } from '../ui/PasswordModal';
-import { EncryptedFoldersSettingTab } from '../ui/SettingsTab';
+import { EncryptedFoldersSettingTab } from '../ui/settings/SettingsTab';
 
 vi.mock('../ui/ProcessingRunner', () => ({
   runWithProcessingModal: (_app: App, _title: string, run: () => Promise<boolean>) => run(),

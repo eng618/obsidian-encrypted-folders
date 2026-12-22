@@ -5,6 +5,7 @@ import { addPasswordToggle, showNotice } from './UIUtils';
 
 export class RemovalModal extends Modal {
   private password = '';
+  private busy = false;
   private confirmationText = '';
 
   constructor(
@@ -96,11 +97,19 @@ export class RemovalModal extends Modal {
       return;
     }
 
-    await this.onConfirm(this.password);
-    this.close();
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      await this.onConfirm(this.password);
+      this.close();
+    } finally {
+      this.busy = false;
+    }
   }
 
   onClose() {
+    this.password = '';
+    this.confirmationText = '';
     const { contentEl } = this;
     contentEl.empty();
   }

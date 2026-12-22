@@ -12,6 +12,8 @@ export type PasswordSubmitHandler = (
 ) => Promise<boolean>;
 
 export interface PasswordModalOptions {
+  onDispose?: () => void;
+  credentialLabel?: string;
   submitLabel?: string;
   dismissLabel?: string;
   /** Explicit badge, e.g. "Master password" or 'Custom password — "Banking docs"'. */
@@ -38,6 +40,22 @@ export class PasswordModal extends Modal {
   private label = '';
   private lockImmediately = false;
   private attempts = 0;
+  private busy = false;
+  private closed = false;
+  private submitButton?: { setDisabled(disabled: boolean): unknown };
+  private stopDelay?: () => void;
+  private onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.close();
+      return;
+    }
+    if (event.key === 'Enter' && !event.isComposing && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      const error = this.contentEl.querySelector<HTMLElement>('.password-error');
+      if (error) void this.submit(error);
+    }
+  };
   private selectedKind: FolderPasswordKind;
   private passwordSetting: Setting | null = null;
   private labelContainer: HTMLElement | null = null;
@@ -95,12 +113,14 @@ export class PasswordModal extends Modal {
     if (!this.modalOptions.hidePasswordField) {
       this.passwordSetting = new Setting(contentEl).setName('Password');
       this.passwordSetting.addText((text) => {
-        text.setPlaceholder('Enter password').onChange((value) => {
-          this.password = value;
-          if (this.strengthEl) {
-            this.updateStrength(this.strengthEl);
-          }
-        });
+        text
+          .setPlaceholder(this.modalOptions.credentialLabel ? 'Enter recovery key' : 'Enter password')
+          .onChange((value) => {
+            this.password = value;
+            if (this.strengthEl) {
+              this.updateStrength(this.strengthEl);
+            }
+          });
         text.inputEl.type = 'password';
         text.inputEl.focus();
         if (this.passwordSetting) {
@@ -144,20 +164,17 @@ export class PasswordModal extends Modal {
     if (dismissLabel) {
       actions.addButton((btn) => btn.setButtonText(dismissLabel).onClick(() => this.close()));
     }
-    actions.addButton((btn) =>
+    actions.addButton((btn) => {
+      this.submitButton = btn;
       btn
         .setButtonText(this.modalOptions.submitLabel ?? 'Submit')
         .setCta()
         .onClick(async () => {
           await this.submit(errorEl);
-        }),
-    );
-
-    contentEl.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
-        void this.submit(errorEl);
-      }
+        });
     });
+    errorEl.setAttribute('role', 'alert');
+    contentEl.addEventListener('keydown', this.onKey);
   }
 
   private renderKindToggle(contentEl: HTMLElement) {
@@ -191,7 +208,9 @@ export class PasswordModal extends Modal {
       this.labelContainer.style.display = isMasterChoice || this.modalOptions.labelField !== 'required' ? 'none' : '';
     }
     if (this.passwordSetting) {
-      this.passwordSetting.setName(isMasterChoice ? 'Master password' : 'Password');
+      this.passwordSetting.setName(
+        isMasterChoice ? 'Master password' : (this.modalOptions.credentialLabel ?? 'Password'),
+      );
     }
   }
 
@@ -241,6 +260,10 @@ export class PasswordModal extends Modal {
       }
     }
 
+    if (this.busy || this.closed) return;
+    this.busy = true;
+    this.submitButton?.setDisabled(true);
+    errorEl.textContent = '';
     try {
       const success = await this.onSubmit(
         this.password,
@@ -248,24 +271,42 @@ export class PasswordModal extends Modal {
         label,
         this.modalOptions.kindToggle ? this.selectedKind : undefined,
       );
+      if (this.closed) return;
       if (success) {
         this.close();
       } else {
         this.attempts++;
         if (this.attempts >= this.maxAttempts) {
-          const delay = Math.pow(2, this.attempts - this.maxAttempts + 1) * 1000;
+          const delay = Math.min(300, 2 ** (this.attempts - this.maxAttempts + 1)) * 1000;
           errorEl.textContent = `Too many attempts. Please wait ${delay / 1000}s.`;
-          await new Promise((resolve) => window.setTimeout(resolve, delay));
+          await new Promise<void>((resolve) => {
+            const id = window.setTimeout(resolve, delay);
+            this.stopDelay = () => {
+              window.clearTimeout(id);
+              resolve();
+            };
+          });
+          this.stopDelay = undefined;
+          if (!this.closed) errorEl.textContent = 'Try again.';
         } else {
-          errorEl.textContent = `Incorrect password. ${this.maxAttempts - this.attempts} attempts remaining.`;
+          errorEl.textContent = `Incorrect ${this.modalOptions.credentialLabel?.toLowerCase() ?? 'password'}. ${this.maxAttempts - this.attempts} attempts remaining.`;
         }
       }
     } catch (error: unknown) {
       errorEl.textContent = `An error occurred: ${error instanceof Error ? error.message : 'Unknown error'}`;
+    } finally {
+      this.busy = false;
+      if (!this.closed) this.submitButton?.setDisabled(false);
     }
   }
 
   onClose() {
+    if (this.closed) return;
+    this.closed = true;
+    this.password = '';
+    this.stopDelay?.();
+    this.contentEl.removeEventListener('keydown', this.onKey);
+    this.modalOptions.onDispose?.();
     const { contentEl } = this;
     contentEl.empty();
   }

@@ -478,6 +478,24 @@ export class FolderService {
   isInsideEncryptedFolder(file: TFile | TFolder): boolean {
     return this.registry.isInsideEncryptedFolder(file);
   }
+  createCredentialSession(folder: TFolder, mode: 'auto' | 'recovery' | 'reprocess') {
+    const cache = this.createDerivationCache();
+    let disposed = false;
+    return {
+      submit: async (secret: string, options?: FolderProcessingOptions) => {
+        if (disposed) throw new Error('Prompt closed.');
+        try {
+          return await this.lifecycle.run(folder, secret, mode, options, cache);
+        } finally {
+          if (disposed) cache.clear();
+        }
+      },
+      dispose: () => {
+        disposed = true;
+        cache.clear();
+      },
+    };
+  }
   runFolderOperation(...args: Parameters<FolderLifecycle['run']>) {
     return this.lifecycle.run(...args);
   }

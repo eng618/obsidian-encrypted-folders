@@ -32,6 +32,13 @@
   font-size: 0.9em;
 }
 
+.password-kind-badge,
+.password-kind-helper,
+.password-error {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
 .password-kind-badge {
   display: inline-block;
   margin-bottom: 8px;
@@ -71,7 +78,9 @@
   font-size: var(--font-smallest);
   font-weight: var(--font-semibold);
   margin-inline-start: 6px;
-  white-space: nowrap;
+  max-width: 55%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .nav-folder-title.ef-folder-locked::after {
