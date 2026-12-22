@@ -34,7 +34,7 @@ We use **Vitest** for testing and **oxlint** with **oxfmt** for code quality. Pl
 ## 🧪 Testing Guidelines
 
 - **Unit Tests**: Add tests for any new logic in `src/services`.
-- **Integration Tests**: If you add new vault interactions, update `src/test/FolderService.test.ts`.
+- **Integration Tests**: If you add new vault interactions, update `src/test/integration/`.
 - **Mocks**: Use and extend the mocks in `src/test/mocks/obsidian.ts`.
 
 ## 📝 Commit Messages
