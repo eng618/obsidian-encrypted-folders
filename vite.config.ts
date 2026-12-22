@@ -51,7 +51,7 @@ export default defineConfig({
     'import.meta.env.OPENPANEL_CLIENT_ID': JSON.stringify(process.env.OPENPANEL_CLIENT_ID ?? ''),
     'import.meta.env.OPENPANEL_CLIENT_SECRET': JSON.stringify(process.env.OPENPANEL_CLIENT_SECRET ?? ''),
   },
-  plugins: [copyToTestVault()],
+  plugins: process.env.DEPLOY_TEST_VAULT === '1' ? [copyToTestVault()] : [],
   build: {
     lib: {
       entry: path.resolve(import.meta.dirname, 'main.ts'),

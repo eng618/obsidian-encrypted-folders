@@ -47,13 +47,14 @@ else
 fi
 
 # 3. Type Checking
-run_check "Typecheck" "⌨️  Type checking..." bun run tsc --noEmit --skipLibCheck
+run_check "Typecheck" "⌨️  Type checking..." bun run typecheck
+run_check "Boundaries" "Checking imports..." bun run boundaries
 
 # 4. Build
 run_check "Build" "🏗️  Building..." bun run build
 
 # 5. Tests
-run_check "Tests" "🧪 Running tests..." bun run test
+run_check "Tests" "🧪 Running tests..." bun run test:coverage
 
 echo
 echo "📋 Validation summary"

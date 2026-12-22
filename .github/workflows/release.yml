@@ -34,11 +34,11 @@ jobs:
         if: ${{ steps.release.outputs.release_created }}
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.4
 
       - name: Install dependencies
         if: ${{ steps.release.outputs.release_created }}
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build
         if: ${{ steps.release.outputs.release_created }}

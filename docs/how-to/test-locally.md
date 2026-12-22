@@ -5,10 +5,10 @@
 ## 1. Build and link into the TestVault
 
 ```bash
-bun run build
+bun run build:test-vault
 ```
 
-The build copies `dist/main.js`, `manifest.json`, and `styles.css` into `TestVault/.obsidian/plugins/obsidian-encrypted-folders/` automatically.
+The explicit deployment copies `dist/main.js`, `manifest.json`, and `styles.css` into `TestVault/.obsidian/plugins/obsidian-encrypted-folders/` automatically.
 
 Open Obsidian, choose **Open folder as vault**, select the `TestVault` directory, then enable **Encrypted Folders** under **Settings → Community plugins**.
 

@@ -5,7 +5,7 @@ import { registerEventSubscriptions } from '../events/EventSubscriptions';
 import { EncryptionService } from '../services/EncryptionService';
 import { FileService } from '../services/FileService';
 import { FolderService } from '../services/FolderService';
-import { LockedFolderReprocessCoordinator } from '../services/LockedFolderReprocessCoordinator';
+import { LockedFolderReprocessCoordinator } from '../ui/flows/LockedFolderReprocessCoordinator';
 import { PasswordModal } from '../ui/PasswordModal';
 
 vi.mock('../ui/ExplorerIndicators', () => ({ scheduleExplorerIndicators: vi.fn<() => void>() }));

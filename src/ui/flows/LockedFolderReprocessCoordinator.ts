@@ -1,9 +1,9 @@
 import type { App, TFile, TFolder } from 'obsidian';
 
-import type { FolderService } from '../services/FolderService';
-import { PasswordModal } from '../ui/PasswordModal';
-import { runWithProcessingModal } from '../ui/ProcessingRunner';
-import { showNotice } from '../ui/UIUtils';
+import type { FolderService } from '../../services/FolderService';
+import { PasswordModal } from '../PasswordModal';
+import { runWithProcessingModal } from '../ProcessingRunner';
+import { showNotice } from '../UIUtils';
 
 export class LockedFolderReprocessCoordinator {
   private readonly delayMs = 500;
