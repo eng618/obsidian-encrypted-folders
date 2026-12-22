@@ -100,6 +100,7 @@ export class FolderLifecycle {
     options?: FolderProcessingOptions,
     passwordOptions?: CreateEncryptedFolderPasswordOptions,
   ): Promise<string> {
+    if (this.registry.isEncryptedFolder(folder)) throw new Error('Folder is already encrypted.');
     if (this.facade.isInsideEncryptedFolder(folder)) {
       throw new Error('Nested encryption is not allowed. A parent folder is already encrypted.');
     }
@@ -209,7 +210,7 @@ export class FolderLifecycle {
         metadata = await this.metadataManager.transitionMetadataState(folder, metadata, 'unlocked');
       }
       this.registry.encryptedFolders.add(normalizePath(folder.path));
-      this.status.invalidate();
+      this.status.invalidate(folder.path);
       this.facade.invalidateEncryptedParentCache();
       this.facade.debug('encrypted folder created', { folder: folder.path, state: metadata.state });
       this.telemetry?.trackEvent('folder_encrypted', {
@@ -267,9 +268,13 @@ export class FolderLifecycle {
     const finish = this.session.beginTransition(folder, reprocess);
     let metadata: FolderMetadata | null = null;
     let failure: OperationResult['kind'] = 'metadata-unavailable';
+    let unavailable = false;
     try {
       metadata = await this.metadataManager.readMetadata(folder);
-      if (!metadata) return { kind: 'metadata-unavailable' };
+      if (!metadata) {
+        unavailable = true;
+        return { kind: 'metadata-unavailable' };
+      }
       failure = 'failed';
       if (metadata.state === 'locking' || metadata.state === 'unlocking') {
         await this.reconcileInterrupted(folder, metadata);
@@ -278,7 +283,10 @@ export class FolderLifecycle {
         metadata = await this.metadataManager.readMetadata(folder);
         failure = 'failed';
       }
-      if (!metadata) return { kind: 'metadata-unavailable' };
+      if (!metadata) {
+        unavailable = true;
+        return { kind: 'metadata-unavailable' };
+      }
       const plaintextFiles = reprocess ? this.batchProcessor.collectPlaintextFiles(folder) : [];
       if (reprocess && !plaintextFiles.length) return { kind: 'complete' };
       const lockedFiles = this.batchProcessor.countLockedFiles(folder);
@@ -399,6 +407,7 @@ export class FolderLifecycle {
 
       return decryptErrors.length ? { kind: 'partial', remaining: decryptErrors.length } : { kind: 'complete' };
     } catch (error) {
+      unavailable = failure === 'metadata-unavailable';
       if (metadata)
         await this.metadataManager
           .transitionMetadataState(folder, metadata, 'error', String(error))
@@ -408,6 +417,7 @@ export class FolderLifecycle {
       return { kind: isAbortError(error) || options?.signal?.aborted ? 'cancelled' : failure };
     } finally {
       finish();
+      if (unavailable && this.registry.isEncryptedFolder(folder)) this.status.markError(folder);
     }
   }
   async lockFolder(folder: TFolder, options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
@@ -435,8 +445,8 @@ export class FolderLifecycle {
         this.readme.getReadmePath(folder.path),
         new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
       );
-      this.session.forget(folderKey);
-      this.autoLockManager.removePath(folderKey);
+      this.session.forget(normalizePath(folder.path));
+      this.autoLockManager.removePath(normalizePath(folder.path));
       await this.metadataManager.transitionMetadataState(folder, metadata, 'locked');
       this.facade.debug('folder locked', { folder: folder.path });
       this.telemetry?.trackEvent('folder_locked', {
@@ -484,7 +494,7 @@ export class FolderLifecycle {
       this.session.forget(normalizePath(folder.path));
       this.autoLockManager.removePath(normalizePath(folder.path));
       this.registry.encryptedFolders.delete(normalizePath(folder.path));
-      this.status.invalidate();
+      this.status.invalidate(folder.path);
       this.facade.invalidateEncryptedParentCache();
       this.telemetry?.trackEvent('encryption_removed', {});
 

@@ -31,6 +31,10 @@ By participating in this project, you agree to abide by our code of conduct. Ple
 
 We use **Vitest** for testing and **oxlint** with **oxfmt** for code quality. Please ensure your changes pass all checks before submitting a Pull Request.
 
+Run `bun install --frozen-lockfile` with Bun 1.4.4 and `bun run validate` before submitting. CI runs the same formatting, lint, type, import, build and coverage checks. For focused work use `bun run test:unit`, `test:integration`, `test:security` or `test:ui`.
+
+Production builds write to dist. Use `bun run build:test-vault` to deploy once or `bun run dev` to rebuild and deploy on changes. See the [architecture notes](docs/explanation/architecture.md).
+
 ## 🧪 Testing Guidelines
 
 - **Unit Tests**: Add tests for any new logic in `src/services`.
@@ -57,7 +61,3 @@ We follow the **Conventional Commits** specification. This is important because 
 ## ⚖️ License
 
 By contributing, you agree that your contributions will be licensed under the MIT License.
-
-Run `bun install --frozen-lockfile` with Bun 1.4.4 and `bun run validate` before submitting. CI runs the same formatting, lint, type, import, build and coverage checks. For focused work use `bun run test:unit`, `test:integration`, `test:security` or `test:ui`.
-
-Production builds write to dist. Use `bun run build:test-vault` to deploy once or `bun run dev` to rebuild and deploy on changes. See the [architecture notes](docs/explanation/architecture.md).

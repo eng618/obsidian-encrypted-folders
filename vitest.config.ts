@@ -15,6 +15,7 @@ export default defineConfig({
     },
     coverage: {
       provider: 'v8',
+      thresholds: { statements: 71, branches: 64, functions: 65, lines: 71 },
       reporter: ['text', 'lcov', 'clover'],
       include: ['src/**/*.ts'],
       exclude: ['src/test/**', 'src/**/*.d.ts', 'main.ts'],

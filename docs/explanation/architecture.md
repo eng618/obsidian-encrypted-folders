@@ -17,3 +17,9 @@ MasterPasswordService handles master setup, verification and removal. MasterPass
 FolderLifecycle reserves a folder before processing and releases it in finally. Password and recovery unlock share the same restoration sequence. The facade preserves boolean methods and exposes typed outcomes to prompts so operational errors can be retried independently of credentials.
 
 PasswordPromptSession owns prompt construction and disposal. Its credential session exposes submission and disposal only. PasswordModal serializes verification and retry delays across keyboard and button input. Folder and password menu actions live in separate modules, as do the settings definitions.
+
+## Validation
+
+Run `bun run validate` from the repository root. With UI and models included, the first expanded run measured 71.74% statements, 64.30% branches, 65.98% functions and 71.60% lines. The initial floors round those values down to whole percentages.
+
+Use `bun run test:ui` for prompt behavior. In Obsidian, verify the warning with a long folder name in a narrow sidebar, in light and dark modes, and by long-press on mobile. Dismiss the prompt, confirm the count stays visible, then encrypt from the menu. Check that Enter cannot submit during backoff and Escape closes the dialog.

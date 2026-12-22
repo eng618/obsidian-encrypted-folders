@@ -72,28 +72,32 @@ export function observeExplorer(app: App, folderService: FolderService): () => v
   attach();
   return () => {
     observer.disconnect();
+    scheduled.get(folderService)?.();
+    scheduled.delete(folderService);
     app.workspace.offref(event);
   };
 }
 
-let updateScheduled = false;
+const scheduled = new WeakMap<FolderService, () => void>();
 
 /**
  * Coalesces rapid indicator refreshes (e.g. one per file during batch
  * encrypt/decrypt) into a single DOM pass on the next animation frame.
  */
 export function scheduleExplorerIndicators(app: App, folderService: FolderService): void {
-  if (updateScheduled) {
+  if (scheduled.has(folderService)) {
     return;
   }
-  updateScheduled = true;
+
   const run = () => {
-    updateScheduled = false;
+    scheduled.delete(folderService);
     updateExplorerIndicators(app, folderService);
   };
   if (typeof window.requestAnimationFrame === 'function') {
-    window.requestAnimationFrame(run);
+    const id = window.requestAnimationFrame(run);
+    scheduled.set(folderService, () => window.cancelAnimationFrame(id));
   } else {
-    window.setTimeout(run, 0);
+    const id = window.setTimeout(run, 0);
+    scheduled.set(folderService, () => window.clearTimeout(id));
   }
 }

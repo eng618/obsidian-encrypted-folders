@@ -27,7 +27,7 @@
     "test:coverage": "vitest run --coverage",
     "test:integration": "vitest run src/test/integration",
     "test:security": "vitest run PropertyBasedCrypto Compatibility Master FolderRollback FolderUnlocking PasswordModal MetadataManager TelemetryService",
-    "test:ui": "vitest run Modal ExplorerIndicators LockedFolderReprocessCoordinator",
+    "test:ui": "vitest run SettingsTab PasswordPromptSession Modal ExplorerIndicators LockedFolderReprocessCoordinator",
     "test:unit": "vitest run AutoLockManager EncryptionService FileService MetadataManager RefactorUtils TelemetryService src/test/unit",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit --skipLibCheck",

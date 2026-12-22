@@ -245,7 +245,10 @@ export class Setting {
     const inputEl = document.createElement('input');
     this.containerEl.appendChild(inputEl);
     cb({
-      setPlaceholder: vi.fn<(...args: unknown[]) => unknown>().mockReturnThis(),
+      setPlaceholder(value: string) {
+        inputEl.placeholder = value;
+        return this;
+      },
       onChange(handler: (value: string) => void) {
         inputEl.addEventListener('input', () => handler(inputEl.value));
         return this;

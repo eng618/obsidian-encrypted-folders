@@ -79,6 +79,7 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
 
   private async lockAllFolders(): Promise<void> {
     await this.plugin.lockAllFoldersWithProgress();
+    this.update();
     const remaining = this.plugin.folderService.getFoldersWithPlaintext().reduce((sum, item) => sum + item.count, 0);
     showNotice(
       remaining
@@ -113,6 +114,7 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
         try {
           const recoveryKey = await this.plugin.folderService.setupMasterPassword(password);
           new RecoveryKeyModal(this.app, recoveryKey).open();
+          this.update();
           showNotice('Master password set. New folders will use it by default.');
           return true;
         } catch (e) {
@@ -147,6 +149,7 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
                 oldPassword,
                 newPassword,
               );
+              this.update();
               const changed =
                 total === 0
                   ? 'Master password changed.'
@@ -180,6 +183,7 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
       async (password) => {
         try {
           await this.plugin.folderService.removeMasterPassword(password);
+          this.update();
           showNotice('Master password removed.');
           return true;
         } catch (e) {

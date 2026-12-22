@@ -86,12 +86,14 @@ export class FolderService {
   private readonly readme = new FolderReadme();
   private readonly README_FILE_NAME = 'README_ENCRYPTED.md';
   private readonly META_FILE_NAME = 'obsidian-folder-meta.json';
+  private disposed = false;
   dispose() {
     this.registry.dispose();
+    this.disposed = true;
   }
-  private readonly session = new FolderSession(() => {
-    this.status.invalidate();
-    this.onStatusChanged?.();
+  private readonly session = new FolderSession((path) => {
+    this.status.invalidate(path);
+    if (!this.disposed) this.onStatusChanged?.();
   });
   private readonly status: FolderStatusService;
   getFolderStatus(folder: TFolder) {
@@ -162,7 +164,7 @@ export class FolderService {
       () => this.rotation.clearCommittedPreviousWraps(),
       () => {
         this.status.invalidate();
-        this.onStatusChanged?.();
+        if (!this.disposed) this.onStatusChanged?.();
       },
     );
     this.lifecycle = new FolderLifecycle(
@@ -532,7 +534,6 @@ export class FolderService {
   }
   async lockAllFolders(options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
     await this.lockTrackedFolders(undefined, options, via);
-    this.session.clear();
   }
 
   isUnlocked(folder: TFolder): boolean {
@@ -551,7 +552,8 @@ export class FolderService {
       this.registry.encryptedFolders.delete(oldKey);
       this.registry.encryptedFolders.add(newKey);
     }
-    this.status.invalidate();
+    this.status.invalidate(oldKey);
+    this.status.invalidate(newKey);
     this.invalidateEncryptedParentCache();
   }
 
@@ -560,7 +562,7 @@ export class FolderService {
     this.session.forget(key);
     this.autoLockManager.removePath(key);
     this.registry.encryptedFolders.delete(key);
-    this.status.invalidate();
+    this.status.invalidate(key);
     this.invalidateEncryptedParentCache();
   }
 

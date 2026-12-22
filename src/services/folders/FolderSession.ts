@@ -2,7 +2,7 @@ import type { TFolder } from 'obsidian';
 import { normalizePath } from 'obsidian';
 
 export class FolderSession {
-  constructor(private onStatusChanged: () => void) {}
+  constructor(private onStatusChanged: (path: string) => void) {}
   has(path: string) {
     return this.unlockedFolders.has(path);
   }
@@ -18,10 +18,14 @@ export class FolderSession {
   forget(path: string) {
     this.unlockedFolders.delete(path);
   }
-  clear() {
-    this.unlockedFolders.clear();
-  }
+
   updatePath(from: string, to: string) {
+    if (from === to) return;
+    const operation = this.transitioning.get(from);
+    if (operation) {
+      this.transitioning.delete(from);
+      this.transitioning.set(to, operation);
+    }
     const key = this.unlockedFolders.get(from);
     if (key) {
       this.unlock(to, key);
@@ -36,7 +40,7 @@ export class FolderSession {
    * removed on lock, removeEncryption, updatePath/removePath, and lockAll.
    */
   private unlockedFolders: Map<string, CryptoKey> = new Map();
-  private readonly transitioning = new Set<string>();
+  private readonly transitioning = new Map<string, TFolder>();
   private readonly transitionListeners = new Set<(folder: TFolder) => void>();
   onFolderTransition(listener: (folder: TFolder) => void): () => void {
     this.transitionListeners.add(listener);
@@ -52,7 +56,7 @@ export class FolderSession {
     if (this.transitioning.has(key)) {
       throw new Error('A folder operation is already in progress.');
     }
-    this.transitioning.add(key);
+    this.transitioning.set(key, folder);
     try {
       // Reprocessing owns the active password dialog until its submission finishes.
       if (!reprocessing) {
@@ -63,8 +67,8 @@ export class FolderSession {
       throw error;
     }
     return () => {
-      this.transitioning.delete(key);
-      this.onStatusChanged?.();
+      for (const [path, active] of this.transitioning) if (active === folder) this.transitioning.delete(path);
+      this.onStatusChanged(folder.path);
     };
   }
 }
