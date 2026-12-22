@@ -102,7 +102,7 @@ export class FolderService {
   constructor(
     private encryptionService: EncryptionService,
     private fileService: FileService,
-    private app: App,
+    _app: App,
     deps: FolderServiceDeps = {},
   ) {
     this.metadataManager =
