@@ -7,3 +7,5 @@ At cde3542 the original 147 tests took 49.60 seconds with coverage. Statements r
 The UI owns reprocessing prompts and dismissal state. Service modules cannot depend on UI code. The validation script checks runtime imports for cycles.
 
 FolderRegistry owns normalized discovery, parent lookup and debounced scans. FolderReadme renders the locked-folder instructions without vault access.
+
+FolderSession owns non-extractable handles and transition listeners. FolderStatusService caches counts by normalized path. Structural events invalidate related paths, while ordinary edits only record activity. Prompt dismissal affects only the coordinator.

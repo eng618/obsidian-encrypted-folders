@@ -1,6 +1,7 @@
 import type { App } from 'obsidian';
 import { TFolder } from 'obsidian';
 
+import { plaintextLabel } from '../models/FolderStatus';
 import type { FolderService } from '../services/FolderService';
 
 export function getIndicatorClass(isEncrypted: boolean, isUnlocked: boolean, count = 0): string | null {
@@ -12,7 +13,6 @@ export function getIndicatorClass(isEncrypted: boolean, isUnlocked: boolean, cou
 }
 
 export function updateExplorerIndicators(app: App, folderService: FolderService): void {
-  const counts = new Map<TFolder, number>();
   for (const leaf of app.workspace.getLeavesOfType('file-explorer')) {
     const titles = leaf.view.containerEl.querySelectorAll<HTMLElement>('.nav-folder-title');
     for (const el of titles) {
@@ -21,24 +21,21 @@ export function updateExplorerIndicators(app: App, folderService: FolderService)
       const folder = path ? app.vault.getAbstractFileByPath(path) : null;
       let indicator: string | null = null;
       let count = 0;
-      if (
-        folder instanceof TFolder &&
-        folderService.isEncryptedFolder(folder) &&
-        !folderService.isTransitioning(folder)
-      ) {
-        const unlocked = folderService.isUnlocked(folder);
-        if (!unlocked) {
-          count = counts.get(folder) ?? folderService.getPlaintextFilesInLockedFolder(folder).length;
-          counts.set(folder, count);
-        }
-        indicator = getIndicatorClass(true, unlocked, count);
+      let warning = '';
+      if (folder instanceof TFolder) {
+        const status = folderService.getFolderStatus(folder);
+        count = status.count;
+        if (status.kind === 'error') {
+          indicator = 'ef-folder-warning';
+          warning = 'Protection unknown. Check folder metadata and rescan.';
+        } else if (status.kind !== 'processing' && status.kind !== 'unencrypted')
+          indicator = getIndicatorClass(true, status.kind === 'unlocked', count);
       }
-
       for (const name of ['ef-folder-locked', 'ef-folder-unlocked', 'ef-folder-warning']) {
         if (el.classList.contains(name) !== (indicator === name)) el.classList.toggle(name, indicator === name);
       }
-      if (count) {
-        el.dataset.efWarning = `${count} unencrypted ${count === 1 ? 'file' : 'files'}`;
+      if (count || warning) {
+        el.dataset.efWarning = warning || plaintextLabel(count);
         el.setAttribute('aria-description', el.dataset.efWarning);
       } else if (el.dataset.efWarning) {
         if (el.getAttribute('aria-description') === el.dataset.efWarning) el.removeAttribute('aria-description');

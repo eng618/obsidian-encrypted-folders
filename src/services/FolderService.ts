@@ -18,6 +18,8 @@ import { KeyDerivationCache } from './EncryptionService';
 import type { FileService } from './FileService';
 import { FolderReadme } from './folders/FolderReadme';
 import { FolderRegistry } from './folders/FolderRegistry';
+import { FolderSession } from './folders/FolderSession';
+import { FolderStatusService } from './folders/FolderStatusService';
 import { MetadataManager, macsEqual } from './MetadataManager';
 import { bucketCount, type TelemetrySink } from './TelemetryService';
 
@@ -69,16 +71,6 @@ export interface MasterPasswordChangeResult {
 export type FolderLockVia = 'manual' | 'background' | 'idle' | 'unload';
 
 export class FolderService {
-  /**
-   * In-memory master keys for unlocked folders. Keys are non-extractable
-   * (see EncryptionService.importKey with extractable:false), so dropping
-   * the Map entry purges the only reachable handle — there is intentionally
-   * no accessor exposing raw key material outside this service. Entries are
-   * removed on lock, removeEncryption, updatePath/removePath, and lockAll.
-   */
-  private unlockedFolders: Map<string, CryptoKey> = new Map();
-  private readonly transitioning = new Set<string>();
-  private readonly transitionListeners = new Set<(folder: TFolder) => void>();
   private autoLockInProgress = false;
   private debugLogging = false;
 
@@ -104,6 +96,17 @@ export class FolderService {
   dispose() {
     this.registry.dispose();
   }
+  private readonly session = new FolderSession(() => {
+    this.status.invalidate();
+    this.onStatusChanged?.();
+  });
+  private readonly status: FolderStatusService;
+  getFolderStatus(folder: TFolder) {
+    return this.status.get(folder);
+  }
+  invalidateStatus(path: string) {
+    this.status.invalidate(path);
+  }
   constructor(
     private encryptionService: EncryptionService,
     private fileService: FileService,
@@ -118,12 +121,16 @@ export class FolderService {
     this.batchProcessor = deps.batchProcessor ?? new BatchProcessor([this.META_FILE_NAME, this.README_FILE_NAME]);
     this.telemetry = deps.telemetry;
     this.masterPasswordStore = deps.masterPasswordStore;
+    this.status = new FolderStatusService(this, this.batchProcessor);
     this.registry = new FolderRegistry(
       fileService,
       this.metadataManager,
       (msg, data) => this.debug(msg, data),
       () => this.clearCommittedPreviousWraps(),
-      () => this.onStatusChanged?.(),
+      () => {
+        this.status.invalidate();
+        this.onStatusChanged?.();
+      },
     );
   }
 
@@ -150,7 +157,7 @@ export class FolderService {
 
   recordActivityForPath(path: string, timestamp = Date.now()): void {
     const folderKey = normalizePath(path);
-    if (!this.unlockedFolders.has(folderKey)) {
+    if (!this.session.has(folderKey)) {
       return;
     }
 
@@ -171,7 +178,7 @@ export class FolderService {
   }
 
   getUnlockedFolderPaths(): string[] {
-    return Array.from(this.unlockedFolders.keys());
+    return this.session.paths();
   }
 
   requestSyncFolders(reason = 'event', forceFullScan = false): void {
@@ -195,7 +202,7 @@ export class FolderService {
   private getTrackedFolderKey(item: TFile | TFolder): string | null {
     if (item instanceof TFolder) {
       const folderKey = normalizePath(item.path);
-      if (this.unlockedFolders.has(folderKey)) {
+      if (this.session.has(folderKey)) {
         return folderKey;
       }
     }
@@ -206,7 +213,7 @@ export class FolderService {
     }
 
     const parentKey = normalizePath(encryptedParent.path);
-    return this.unlockedFolders.has(parentKey) ? parentKey : null;
+    return this.session.has(parentKey) ? parentKey : null;
   }
 
   getIdleLockCountdowns(timestamp = Date.now()): IdleLockCountdown[] {
@@ -223,7 +230,7 @@ export class FolderService {
     via: FolderLockVia = 'manual',
   ): Promise<boolean> {
     let lockedAny = false;
-    const paths = folderPaths ?? Array.from(this.unlockedFolders.keys());
+    const paths = folderPaths ?? this.session.paths();
 
     for (const path of paths) {
       const folder = this.fileService.getAbstractFileByPath(path);
@@ -233,7 +240,7 @@ export class FolderService {
         continue;
       }
 
-      this.unlockedFolders.delete(path);
+      this.session.forget(path);
       this.autoLockManager.removePath(path);
     }
 
@@ -241,7 +248,7 @@ export class FolderService {
   }
 
   private async runAutoLock(reason: 'background' | 'idle', folderPaths?: string[]): Promise<boolean> {
-    const paths = folderPaths ?? Array.from(this.unlockedFolders.keys());
+    const paths = folderPaths ?? this.session.paths();
     if (this.autoLockInProgress || paths.length === 0) {
       return false;
     }
@@ -314,49 +321,26 @@ export class FolderService {
     for (const path of this.registry.encryptedFolders) {
       const folder = this.fileService.getAbstractFileByPath(path);
       if (!(folder instanceof TFolder) || this.isTransitioning(folder)) continue;
-      const count = this.getPlaintextFilesInLockedFolder(folder).length;
+      const { count } = this.getFolderStatus(folder);
       if (count) pending.push({ path, count });
     }
     return pending;
   }
 
   onFolderTransition(listener: (folder: TFolder) => void): () => void {
-    this.transitionListeners.add(listener);
-    return () => this.transitionListeners.delete(listener);
+    return this.session.onFolderTransition(listener);
   }
-
   isTransitioning(folder: TFolder): boolean {
-    return this.transitioning.has(normalizePath(folder.path));
+    return this.session.isTransitioning(folder);
   }
-
-  private beginTransition(folder: TFolder, reprocessing = false): () => void {
-    const key = normalizePath(folder.path);
-    if (this.transitioning.has(key)) {
-      throw new Error('A folder operation is already in progress.');
-    }
-    this.transitioning.add(key);
-    try {
-      // Reprocessing owns the active password dialog until its submission finishes.
-      if (!reprocessing) {
-        for (const listener of this.transitionListeners) listener(folder);
-      }
-    } catch (error) {
-      this.transitioning.delete(key);
-      throw error;
-    }
-    return () => {
-      this.transitioning.delete(key);
-      this.onStatusChanged?.();
-    };
-  }
-
   findLockedEncryptedParentWithPlaintext(item: TFile | TFolder): TFolder | null {
     const folder = item instanceof TFolder && this.isEncryptedFolder(item) ? item : this.getEncryptedParent(item);
     if (!folder || this.isUnlocked(folder) || this.isTransitioning(folder)) {
       return null;
     }
 
-    return this.getPlaintextFilesInLockedFolder(folder).length > 0 ? folder : null;
+    this.invalidateStatus(folder.path);
+    return this.getFolderStatus(folder).kind === 'partially-encrypted' ? folder : null;
   }
 
   async reconcileFolderState(folder: TFolder): Promise<void> {
@@ -368,6 +352,7 @@ export class FolderService {
       // Event-path caller; corrupt metadata cannot be reconciled. Log and
       // leave the folder locked rather than throwing into an unhandled
       // rejection or treating it as unencrypted.
+      this.status.markError(folder);
       this.debug('reconcile skipped: unreadable metadata', { folder: folder.path, error: String(error) });
       return;
     }
@@ -484,7 +469,7 @@ export class FolderService {
     metadata.mac = await this.metadataManager.computeMetadataMacWithKey(metadata, hmacKey);
     metadata.recoveryMac = await this.metadataManager.computeMetadataMacWithKey(metadata, recoveryHmacKey);
 
-    const finish = this.beginTransition(folder);
+    const finish = this.session.beginTransition(folder);
     try {
       await this.writeMetadata(folder.path, metadata);
 
@@ -505,7 +490,7 @@ export class FolderService {
           throw error instanceof Error ? error : new Error(String(error));
         }
       } else {
-        this.unlockedFolders.set(normalizePath(folder.path), masterKey);
+        this.session.unlock(normalizePath(folder.path), masterKey);
         this.recordActivityForPath(folder.path);
         metadata = await this.transitionMetadataState(folder, metadata, 'unlocked');
       }
@@ -514,6 +499,7 @@ export class FolderService {
     }
 
     this.registry.encryptedFolders.add(normalizePath(folder.path));
+    this.status.invalidate();
     this.invalidateEncryptedParentCache();
     this.debug('encrypted folder created', { folder: folder.path, state: metadata.state });
     this.telemetry?.trackEvent('folder_encrypted', {
@@ -1164,7 +1150,7 @@ export class FolderService {
     if (!record) {
       return false;
     }
-    const finish = this.beginTransition(folder);
+    const finish = this.session.beginTransition(folder);
     try {
       const salt = new Uint8Array(this.metadataManager.base64ToArrayBuffer(record.recoverySalt));
       const { encryptionKey } = derivationCache
@@ -1191,7 +1177,7 @@ export class FolderService {
       if (readmeFile) {
         await this.fileService.deleteFile(readmeFile);
       }
-      this.unlockedFolders.set(normalizePath(folder.path), masterKey);
+      this.session.unlock(normalizePath(folder.path), masterKey);
       this.recordActivityForPath(folder.path);
       const partialError =
         decryptErrors.length > 0
@@ -1753,7 +1739,7 @@ export class FolderService {
       return refused('unlock refused: missing metadata');
     }
 
-    const finish = this.beginTransition(folder);
+    const finish = this.session.beginTransition(folder);
     try {
       const lockedFiles = this.countLockedFiles(folder);
       const expectedLockedFiles = metadata.expectedLockedFiles;
@@ -1774,7 +1760,7 @@ export class FolderService {
         await this.fileService.deleteFile(readmeFile);
       }
 
-      this.unlockedFolders.set(normalizePath(folder.path), masterKey);
+      this.session.unlock(normalizePath(folder.path), masterKey);
       this.recordActivityForPath(folder.path);
       metadata = await this.migrateMissingMac(metadata, hmacKey, isRecovery);
       // Partial failures leave restorable files behind as .locked; record
@@ -1844,7 +1830,7 @@ export class FolderService {
     }
 
     if (this.isUnlocked(folder) || this.isTransitioning(folder)) return false;
-    const finish = this.beginTransition(folder, true);
+    const finish = this.session.beginTransition(folder, true);
     try {
       const { masterKey } = await this.getMasterKeyFromSecret(metadata, secret, isRecovery, derivationCache);
       const results = await this.batchProcessor.processFilesWithLimits(
@@ -1890,7 +1876,7 @@ export class FolderService {
 
   async lockFolder(folder: TFolder, options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
     const folderKey = normalizePath(folder.path);
-    const key = this.unlockedFolders.get(folderKey);
+    const key = this.session.keyForLock(folderKey);
     if (!key) {
       return;
     }
@@ -1900,7 +1886,7 @@ export class FolderService {
       throw new Error('Cannot lock folder without metadata.');
     }
 
-    const finish = this.beginTransition(folder);
+    const finish = this.session.beginTransition(folder);
     try {
       metadata = await this.transitionMetadataState(folder, metadata, 'locking');
       const encryptedCount = await this.encryptFolderContents(folder, key, options);
@@ -1912,7 +1898,7 @@ export class FolderService {
         this.readme.getReadmePath(folder.path),
         new TextEncoder().encode(this.readme.buildReadmeContent(folder)).buffer,
       );
-      this.unlockedFolders.delete(folderKey);
+      this.session.forget(folderKey);
       this.autoLockManager.removePath(folderKey);
       await this.transitionMetadataState(folder, metadata, 'locked');
       this.debug('folder locked', { folder: folder.path });
@@ -1930,22 +1916,18 @@ export class FolderService {
 
   async lockAllFolders(options?: FolderProcessingOptions, via: FolderLockVia = 'manual'): Promise<void> {
     await this.lockTrackedFolders(undefined, options, via);
-    this.unlockedFolders.clear();
+    this.session.clear();
   }
 
   isUnlocked(folder: TFolder): boolean {
-    return this.unlockedFolders.has(normalizePath(folder.path));
+    return this.session.has(normalizePath(folder.path));
   }
 
   updatePath(oldPath: string, newPath: string): void {
     const oldKey = normalizePath(oldPath);
     const newKey = normalizePath(newPath);
 
-    const key = this.unlockedFolders.get(oldKey);
-    if (key) {
-      this.unlockedFolders.set(newKey, key);
-      this.unlockedFolders.delete(oldKey);
-    }
+    this.session.updatePath(oldKey, newKey);
 
     this.autoLockManager.updatePath(oldKey, newKey);
 
@@ -1953,14 +1935,16 @@ export class FolderService {
       this.registry.encryptedFolders.delete(oldKey);
       this.registry.encryptedFolders.add(newKey);
     }
+    this.status.invalidate();
     this.invalidateEncryptedParentCache();
   }
 
   removePath(path: string): void {
     const key = normalizePath(path);
-    this.unlockedFolders.delete(key);
+    this.session.forget(key);
     this.autoLockManager.removePath(key);
     this.registry.encryptedFolders.delete(key);
+    this.status.invalidate();
     this.invalidateEncryptedParentCache();
   }
 
@@ -1992,9 +1976,10 @@ export class FolderService {
       await this.fileService.deleteFile(readmeFile);
     }
 
-    this.unlockedFolders.delete(normalizePath(folder.path));
+    this.session.forget(normalizePath(folder.path));
     this.autoLockManager.removePath(normalizePath(folder.path));
     this.registry.encryptedFolders.delete(normalizePath(folder.path));
+    this.status.invalidate();
     this.invalidateEncryptedParentCache();
     this.telemetry?.trackEvent('encryption_removed', {});
 

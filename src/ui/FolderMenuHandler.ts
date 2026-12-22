@@ -1,5 +1,6 @@
 import type { App, Menu, TFolder } from 'obsidian';
 
+import { plaintextLabel } from '../models/FolderStatus';
 import type { FolderPasswordKind } from '../models/PasswordManagement';
 import { describePasswordKind } from '../models/PasswordManagement';
 import type { EncryptedFoldersSettings } from '../models/Settings';
@@ -21,7 +22,9 @@ export interface FolderMenuDeps {
 
 export function registerFolderMenu(menu: Menu, folder: TFolder, deps: FolderMenuDeps): void {
   const { folderService } = deps;
-  const isEncrypted = folderService.isEncryptedFolder(folder);
+  const status = folderService.getFolderStatus(folder);
+  if (status.kind === 'processing') return;
+  const isEncrypted = status.kind !== 'unencrypted';
 
   if (isEncrypted) {
     registerEncryptedMenu(menu, folder, deps);
@@ -82,7 +85,7 @@ export function registerFolderMenu(menu: Menu, folder: TFolder, deps: FolderMenu
 
             if (lockImmediately) {
               showNotice(
-                folderService.getPlaintextFilesInLockedFolder(folder).length
+                folderService.getFolderStatus(folder).count
                   ? 'Some files remain unencrypted. Use the folder menu to encrypt them.'
                   : 'Folder encrypted and locked.',
               );
@@ -105,7 +108,7 @@ export function registerFolderMenu(menu: Menu, folder: TFolder, deps: FolderMenu
 function registerEncryptedMenu(menu: Menu, folder: TFolder, deps: FolderMenuDeps): void {
   const { app, folderService } = deps;
 
-  if (folderService.isUnlocked(folder)) {
+  if (folderService.getFolderStatus(folder).kind === 'unlocked') {
     menu.addItem((item) => {
       item
         .setTitle('Lock folder')
@@ -120,13 +123,11 @@ function registerEncryptedMenu(menu: Menu, folder: TFolder, deps: FolderMenuDeps
         });
     });
   } else {
-    const count = folderService.isTransitioning(folder)
-      ? 0
-      : folderService.getPlaintextFilesInLockedFolder(folder).length;
+    const { count } = folderService.getFolderStatus(folder);
     if (count) {
       menu.addItem((item) =>
         item
-          .setTitle(`Encrypt ${count} unencrypted ${count === 1 ? 'file' : 'files'}…`)
+          .setTitle(`Encrypt ${plaintextLabel(count)}…`)
           .setIcon('shield-alert')
           .onClick(() => deps.encryptPending(folder)),
       );
@@ -387,7 +388,7 @@ function registerPasswordManagementItems(menu: Menu, folder: TFolder, deps: Fold
               },
             ).open();
           };
-          if (folderService.isUnlocked(folder)) {
+          if (folderService.getFolderStatus(folder).kind === 'unlocked') {
             openLabelModal();
             return;
           }

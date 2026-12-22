@@ -51,6 +51,8 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
 
   plugin.registerEvent(
     app.vault.on('rename', (file: unknown, oldPath: string) => {
+      folderService.invalidateStatus(oldPath);
+      if (file instanceof TFile || file instanceof TFolder) folderService.invalidateStatus(file.path);
       folderService.invalidateEncryptedParentCache();
       scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFolder) {
@@ -66,6 +68,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
 
   plugin.registerEvent(
     app.vault.on('delete', (file: unknown) => {
+      if (file instanceof TFile || file instanceof TFolder) folderService.invalidateStatus(file.path);
       folderService.invalidateEncryptedParentCache();
       scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFile || file instanceof TFolder) {
@@ -81,6 +84,7 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
 
   plugin.registerEvent(
     app.vault.on('create', (file: unknown) => {
+      if (file instanceof TFile || file instanceof TFolder) folderService.invalidateStatus(file.path);
       folderService.invalidateEncryptedParentCache();
       scheduleExplorerIndicators(app, folderService);
       if (file instanceof TFolder || file instanceof TFile) {
@@ -101,7 +105,8 @@ export function registerEventSubscriptions(ctx: EventSubscriptionContext): void 
       // file. Structural changes are covered by create/delete/rename.
       if (file instanceof TFile) {
         folderService.recordActivityForItem(file);
-        if (file.parent instanceof TFolder) {
+        if (file.name === 'obsidian-folder-meta.json' && file.parent instanceof TFolder) {
+          folderService.invalidateStatus(file.path);
           void folderService.reconcileFolderState(file.parent);
         }
       } else if (file instanceof TFolder) {

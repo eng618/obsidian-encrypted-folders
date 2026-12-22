@@ -116,7 +116,7 @@ export default class EncryptedFoldersPlugin extends Plugin {
     await runWithProcessingModal(this.app, 'Locking folder', (options) =>
       this.folderService.lockFolder(folder, options),
     );
-    const count = this.folderService.getPlaintextFilesInLockedFolder(folder).length;
+    const count = this.folderService.getFolderStatus(folder).count;
     showNotice(
       count
         ? `Warning — ${count} unencrypted ${count === 1 ? 'file remains' : 'files remain'} in “${folder.path}”.`

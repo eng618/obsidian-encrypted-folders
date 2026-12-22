@@ -2,6 +2,7 @@ import type { App, Setting, SettingDefinitionItem } from 'obsidian';
 import { PluginSettingTab } from 'obsidian';
 
 import type EncryptedFoldersPlugin from '../../main';
+import { plaintextLabel } from '../models/FolderStatus';
 import { describePasswordKind } from '../models/PasswordManagement';
 import type { FolderPasswordSummary } from '../services/FolderService';
 import { PasswordModal } from './PasswordModal';
@@ -105,7 +106,7 @@ export class EncryptedFoldersSettingTab extends PluginSettingTab {
           const pending = this.plugin.folderService.getFoldersWithPlaintext();
           const lines = unlocked.length ? [`Unlocked: ${unlocked.join(', ')}`] : [];
           for (const { path, count } of pending) {
-            lines.push(`⚠ ${path} — ${count} unencrypted ${count === 1 ? 'file' : 'files'}`);
+            lines.push(`⚠ ${path} — ${plaintextLabel(count)}`);
           }
           if (pending.length)
             lines.push('Right-click or long-press each flagged folder to encrypt the remaining files.');
