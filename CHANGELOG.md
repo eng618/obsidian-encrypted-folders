@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.7.11](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.10...1.7.11) (2026-12-22)
+
+
+### Features
+
+* Add explorer indicators and warning notices for unencrypted files in locked folders ([cde3542](https://github.com/eng618/obsidian-encrypted-folders/commit/cde3542b0b4571903cef696ea516f4741e4fca60))
+
+
+### Miscellaneous Chores
+
+* **deps-dev:** Bump fast-check from 4.11.0 to 5.0.1 ([#163](https://github.com/eng618/obsidian-encrypted-folders/issues/163)) ([d39a747](https://github.com/eng618/obsidian-encrypted-folders/commit/d39a747ea44c13627a232fd25236fde136cc5f05))
+* **deps-dev:** Bump jsdom from 31.2.0 to 31.3.0 in the testing group ([#162](https://github.com/eng618/obsidian-encrypted-folders/issues/162)) ([0cde2ff](https://github.com/eng618/obsidian-encrypted-folders/commit/0cde2fff2e9916845533449453ebf7cc7a4f8ac9))
+* **deps-dev:** Bump the dev-tooling group across 1 directory with 4 updates ([#161](https://github.com/eng618/obsidian-encrypted-folders/issues/161)) ([1b3e652](https://github.com/eng618/obsidian-encrypted-folders/commit/1b3e6522320e22899f3af0bc82d550998cdc9577))
+* **deps:** Update devDependencies ([3c76661](https://github.com/eng618/obsidian-encrypted-folders/commit/3c76661029e330156b6f5ff89fa59a88574a5d40))
+
 ## [1.7.10](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.9...1.7.10) (2026-12-15)
 
 
