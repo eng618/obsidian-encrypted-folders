@@ -1,6 +1,6 @@
 {
   "name": "obsidian-encrypted-folders",
-  "version": "1.7.12",
+  "version": "1.7.13",
   "private": true,
   "description": "Obsidian plugin to encrypt folders within your vault.",
   "keywords": [

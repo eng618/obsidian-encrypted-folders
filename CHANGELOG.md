@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.13](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.12...1.7.13) (2026-12-29)
+
+
+### Miscellaneous Chores
+
+* **deps-dev:** Bump vite from 8.4.5 to 8.4.6 in the dev-tooling group ([#167](https://github.com/eng618/obsidian-encrypted-folders/issues/167)) ([a3218e0](https://github.com/eng618/obsidian-encrypted-folders/commit/a3218e070dc26a5951c268e18ce97d95214724a9))
+
 ## [1.7.12](https://github.com/eng618/obsidian-encrypted-folders/compare/1.7.11...1.7.12) (2026-12-22)
 
 
